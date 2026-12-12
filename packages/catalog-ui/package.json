@@ -22,13 +22,15 @@
     "./pages/soap-bubble": "./src/soap-bubble-page.tsx",
     "./pages/depth-field": "./src/depth-field-page.tsx",
     "./pages/fluid-ripples": "./src/fluid-ripples-page.tsx",
-    "./pages/glass-slab-logo": "./src/glass-slab-logo-page.tsx"
+    "./pages/glass-slab-logo": "./src/glass-slab-logo-page.tsx",
+    "./pages/enamel-badge": "./src/enamel-badge-page.tsx"
   },
   "dependencies": {
     "@reactdrops/catalog-data": "workspace:*",
     "@reactdrops/components": "workspace:*",
     "highlight.js": "11.12.0",
-    "lucide-react": "^1.46.0"
+    "lucide-react": "^1.46.0",
+    "motion": "13.2.0"
   },
   "peerDependencies": {
     "@gsap/react": ">=2.1.0",
@@ -41,6 +43,19 @@
     "LICENSE",
     "src/assets/chromatic-button-preview.webp",
     "src/assets/depth-field-preview.webp",
+    "src/assets/enamel-badge-preview-dark.webp",
+    "src/assets/enamel-badge-preview-light.webp",
+    "src/assets/enamel-badge/CREDITS.md",
+    "src/assets/enamel-badge/TUX-README.txt",
+    "src/assets/enamel-badge/amazon.svg",
+    "src/assets/enamel-badge/chrome.svg",
+    "src/assets/enamel-badge/figma.svg",
+    "src/assets/enamel-badge/google.svg",
+    "src/assets/enamel-badge/meta.svg",
+    "src/assets/enamel-badge/microsoft.svg",
+    "src/assets/enamel-badge/spotify.svg",
+    "src/assets/enamel-badge/tux.svg",
+    "src/assets/enamel-badge/youtube.svg",
     "src/assets/fan-gallery-preview.webp",
     "src/assets/fluid-ripples-preview.webp",
     "src/assets/fractal-glass-preview.webp",
@@ -99,6 +114,10 @@
     "src/depth-field-page.tsx",
     "src/dropdown-surface.css",
     "src/dropdown-surface.tsx",
+    "src/enamel-badge-collage.ts",
+    "src/enamel-badge-examples.ts",
+    "src/enamel-badge-page.css",
+    "src/enamel-badge-page.tsx",
     "src/fan-gallery-page.css",
     "src/fan-gallery-page.tsx",
     "src/fluid-agent-orb-page.css",

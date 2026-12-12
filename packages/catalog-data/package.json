@@ -20,7 +20,8 @@
     "./sources/depth-field": "./src/generated/depth-field-source.ts",
     "./sources/fluid-ripples": "./src/generated/fluid-ripples-source.ts",
     "./home-carousel-items": "./src/home-carousel-items.ts",
-    "./sources/glass-slab-logo": "./src/generated/glass-slab-logo-source.ts"
+    "./sources/glass-slab-logo": "./src/generated/glass-slab-logo-source.ts",
+    "./sources/enamel-badge": "./src/generated/enamel-badge-source.ts"
   },
   "dependencies": {
     "@reactdrops/component-schema": "workspace:*"
@@ -29,6 +30,7 @@
     "LICENSE",
     "src/components/chromatic-button.json",
     "src/components/depth-field.json",
+    "src/components/enamel-badge.json",
     "src/components/fan-gallery.json",
     "src/components/fluid-agent-orb.json",
     "src/components/fluid-ripples.json",
@@ -43,6 +45,7 @@
     "src/components/topographic-terrain.json",
     "src/generated/chromatic-button-source.ts",
     "src/generated/depth-field-source.ts",
+    "src/generated/enamel-badge-source.ts",
     "src/generated/fan-gallery-source.ts",
     "src/generated/fluid-agent-orb-source.ts",
     "src/generated/fluid-ripples-source.ts",

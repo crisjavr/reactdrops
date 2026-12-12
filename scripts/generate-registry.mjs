@@ -10,6 +10,7 @@ import { packageTopographicTerrain } from './package-topographic-terrain.mjs';
 import { packageFanGallery } from './package-fan-gallery.mjs';
 import { packageShapePhysics } from './package-shape-physics.mjs';
 import { packageTopographicFlow } from './package-topographic-flow.mjs';
+import { packageEnamelBadge } from './package-enamel-badge.mjs';
 import { packageGlassSlabLogo } from './package-glass-slab-logo.mjs';
 import { packageLiquidGlassLogo } from './package-liquid-glass-logo.mjs';
 import { packageChromaticButton } from './package-chromatic-button.mjs';
@@ -74,6 +75,13 @@ const releases = {
     prefix: 'fractalGlass',
     package: () => packageFractalGlass(root),
     element: '<FractalGlass src="/your-image.jpg" alt="Your image" height={480} />',
+  },
+  'enamel-badge': {
+    sourceSlug: 'enamel-badge',
+    symbol: 'EnamelBadge',
+    prefix: 'enamelBadge',
+    package: () => packageEnamelBadge(root),
+    element: '<EnamelBadge logo="/logo.svg" alt="Company logo" />',
   },
   'glass-slab-logo': {
     sourceSlug: 'glass-slab-logo',

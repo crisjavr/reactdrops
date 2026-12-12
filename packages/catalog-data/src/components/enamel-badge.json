@@ -1,0 +1,147 @@
+{
+  "slug": "enamel-badge",
+  "name": "Enamel Badge",
+  "family": {
+    "slug": "logo",
+    "name": "Logo"
+  },
+  "version": "0.1.0",
+  "description": "Turn any logo into a die-cut enamel pin. Display it upright in 3D, drag it to inspect the polished edge, or switch to a flat 2D view.",
+  "access": "free",
+  "status": "published",
+  "visibility": "catalog",
+  "featured": false,
+  "drop": 36,
+  "publishedAt": "2026-12-12",
+  "styles": ["metallic", "skeuomorphic"],
+  "types": ["logo", "3d"],
+  "interactions": ["pointer", "drag", "touch"],
+  "technologies": ["webgl", "canvas"],
+  "scopes": ["component"],
+  "compatibility": ["react", "vite", "next-js", "typescript", "responsive", "reduced-motion"],
+  "dependencies": [],
+  "controls": [
+    {
+      "name": "mode",
+      "label": "Mode",
+      "type": "select",
+      "options": ["2d", "3d"],
+      "defaultValue": "3d",
+      "description": "Face the camera in 2D or stand the pin upright in a 4:5 frame in 3D."
+    },
+    {
+      "name": "background",
+      "label": "Image background",
+      "type": "select",
+      "options": ["auto", "keep", "remove"],
+      "defaultValue": "auto",
+      "description": "Auto removes a uniform matte connected to the top left when the corners match. Keep preserves opaque icons. Remove uses the top left color."
+    },
+    {
+      "name": "finish",
+      "label": "Metal",
+      "type": "select",
+      "options": ["silver", "gold", "copper", "gunmetal"],
+      "defaultValue": "gold",
+      "description": "Metal used for the rim, sides and fine dividers."
+    },
+    {
+      "name": "rim",
+      "label": "Rim width",
+      "type": "number",
+      "defaultValue": 1.8,
+      "min": 0.4,
+      "max": 4,
+      "step": 0.1,
+      "description": "Width of the polished border relative to the logo."
+    },
+    {
+      "name": "padding",
+      "label": "Backing width",
+      "type": "number",
+      "defaultValue": 0,
+      "min": 0,
+      "max": 14,
+      "step": 0.5,
+      "description": "Grow the silhouette to connect separate letters or shapes."
+    },
+    {
+      "name": "backing",
+      "label": "Backing color",
+      "type": "color",
+      "defaultValue": "#101012",
+      "description": "Enamel visible around the artwork when backing width is above zero."
+    },
+    {
+      "name": "seams",
+      "label": "Metal dividers",
+      "type": "boolean",
+      "defaultValue": true,
+      "description": "Separate contrasting colors with fine metal lines. Turn off for intricate artwork."
+    },
+    {
+      "name": "gloss",
+      "label": "Gloss",
+      "type": "number",
+      "defaultValue": 0.8,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "description": "Strength of the reflections across the enamel."
+    },
+    {
+      "name": "rotation",
+      "label": "Rotation",
+      "type": "number",
+      "defaultValue": 0,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "description": "Rotate the artwork in degrees. Drag a corner in 3D to straighten it near 0°."
+    },
+    {
+      "name": "shadow",
+      "label": "Shadow",
+      "type": "boolean",
+      "defaultValue": false,
+      "description": "Cast a soft shadow underneath the pin."
+    },
+    {
+      "name": "depth",
+      "label": "Depth",
+      "type": "number",
+      "defaultValue": 8,
+      "min": 0,
+      "max": 12,
+      "step": 0.5,
+      "description": "Thickness of the extruded metal side."
+    },
+    {
+      "name": "yaw",
+      "label": "Turn",
+      "type": "number",
+      "defaultValue": -19.2,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "description": "Turn the upright pin around the vertical axis in degrees. Zero faces the camera. At 180° the metal back faces you."
+    },
+    {
+      "name": "tilt",
+      "label": "Tilt",
+      "type": "number",
+      "defaultValue": 18.25,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "description": "Rotate around the horizontal axis. Zero keeps the pin upright."
+    },
+    {
+      "name": "interactive",
+      "label": "Drag to rotate",
+      "type": "boolean",
+      "defaultValue": true,
+      "description": "Drag to turn and tilt. Curve the drag near an edge to spin at the same time. Disabled for reduced motion."
+    }
+  ]
+}

@@ -43,6 +43,7 @@ export type LogoCoverage = {
   /**
    * Density of each pixel's color relative to the logo's main color, times
    * TONE_UNIT: TONE_UNIT is the main color, 0 white, 3 * TONE_UNIT black.
+   * Pixels without solid ink continue the density of the ink nearest them.
    */
   tone?: Uint8Array;
   /**
@@ -239,13 +240,129 @@ export function coverageFromPixels({ data, width, height }: LogoPixels): LogoCov
         const w = (lowest((y + y0) * width + x + x0) - mainLowest) / (1 - mainLowest);
         white[i] = Math.round(Math.min(1, Math.max(0, w)) * 255);
       }
-  const tone = new Uint8Array(boxWidth * boxHeight);
-  for (let i = 0; i < tone.length; i++)
-    // Antialiased edges of an opaque image blend into the background color;
-    // they keep the main density instead of reading as a lighter fringe.
-    tone[i] =
-      solid && cropped[i] < 0.9 ? TONE_UNIT : Math.round(toneOf(light[i], main) * TONE_UNIT);
+  // Only solid ink has a color to read. A disc reaches past the logo's outline
+  // (the rest of its ellipse), where a transparent image holds no color at
+  // all and an opaque one its background; and the outermost pixels of the ink
+  // carry the image's antialiasing and matte, a darker or lighter fringe.
+  // So near its outline the ink takes its color from further inside, and
+  // everything past it continues the density of the ink nearest to it.
+  const n = boxWidth * boxHeight;
+  const blank = new Uint8Array(n);
+  for (let i = 0; i < n; i++) blank[i] = cropped[i] < 0.9 || white[i] >= 128 ? 1 : 0;
+  const toBlank = distanceSquared(blank, boxWidth, boxHeight);
+  // The ink's density averaged over a few pixels, counting the pixels deep
+  // in the ink far more than those at its edge. A stroke too thin to have an
+  // interior still averages its own pixels.
+  const own = new Float32Array(n);
+  const weight = new Float32Array(n);
+  const inkSum = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    if (blank[i]) continue;
+    own[i] = toneOf(light[i], main) * TONE_UNIT;
+    const depth = Math.min(1, Math.max(0.01, (Math.sqrt(toBlank[i]) - 2) / 5));
+    weight[i] = depth * depth;
+    inkSum[i] = weight[i] * own[i];
+  }
+  const nearWeight = blurField(weight, boxWidth, boxHeight, 2);
+  const nearSum = blurField(inkSum, boxWidth, boxHeight, 2);
+  const value = new Float32Array(n).fill(TONE_UNIT);
+  const nearest = nearestKnown(blank, boxWidth, boxHeight);
+  for (let i = 0; i < n; i++) {
+    const from = blank[i] ? nearest[i] : i;
+    if (from < 0) continue;
+    const interior = nearWeight[from] > 1e-6 ? nearSum[from] / nearWeight[from] : own[from];
+    value[i] = blank[i]
+      ? interior
+      : interior + (own[i] - interior) * smooth(2, 5, Math.sqrt(toBlank[i]));
+  }
+  // Past the ink, the seams between the regions of two strokes fade.
+  const soft = blurField(value, boxWidth, boxHeight, 2);
+  const tone = new Uint8Array(n);
+  for (let i = 0; i < n; i++) tone[i] = Math.round(blank[i] ? soft[i] : value[i]);
   return { data: cropped, width: boxWidth, height: boxHeight, tone, white };
+}
+
+/**
+ * The index of the nearest pixel that is not blank, for every pixel (-1
+ * without any): two sweeps that carry each pixel's nearest source along.
+ */
+function nearestKnown(blank: Uint8Array, width: number, height: number) {
+  const n = width * height;
+  const source = new Int32Array(n).fill(-1);
+  const distance = new Float32Array(n).fill(Infinity);
+  for (let i = 0; i < n; i++)
+    if (!blank[i]) {
+      source[i] = i;
+      distance[i] = 0;
+    }
+  const sweep = (from: number, to: number, step: number) => {
+    for (let y = from; y !== to; y += step)
+      for (let x = step > 0 ? 0 : width - 1; x >= 0 && x < width; x += step) {
+        const i = y * width + x;
+        if (!blank[i]) continue;
+        // The four neighbours this sweep has already passed.
+        for (const [dx, dy] of [
+          [-step, 0],
+          [-step, -step],
+          [0, -step],
+          [step, -step],
+        ]) {
+          const nx = x + dx,
+            ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const s = source[ny * width + nx];
+          if (s < 0) continue;
+          const sx = s % width;
+          const sy = (s - sx) / width;
+          const d = (x - sx) * (x - sx) + (y - sy) * (y - sy);
+          if (d < distance[i]) {
+            distance[i] = d;
+            source[i] = s;
+          }
+        }
+      }
+  };
+  sweep(0, height, 1);
+  sweep(height - 1, -1, -1);
+  return source;
+}
+
+/** Three box blurs of the given radius (close to a Gaussian), edges repeated. */
+function blurField(field: Float32Array, width: number, height: number, radius: number) {
+  const window = 2 * radius + 1;
+  let source = field;
+  const across = new Float32Array(field.length);
+  const out = new Float32Array(field.length);
+  const sums = new Float64Array(width);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      let sum = 0;
+      for (let dx = -radius; dx <= radius; dx++)
+        sum += source[row + Math.min(width - 1, Math.max(0, dx))];
+      for (let x = 0; x < width; x++) {
+        across[row + x] = sum / window;
+        sum +=
+          source[row + Math.min(width - 1, x + radius + 1)] - source[row + Math.max(0, x - radius)];
+      }
+    }
+    sums.fill(0);
+    for (let dy = -radius; dy <= radius; dy++) {
+      const row = Math.min(height - 1, Math.max(0, dy)) * width;
+      for (let x = 0; x < width; x++) sums[x] += across[row + x];
+    }
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      const leaving = Math.max(0, y - radius) * width;
+      const entering = Math.min(height - 1, y + radius + 1) * width;
+      for (let x = 0; x < width; x++) {
+        out[row + x] = sums[x] / window;
+        sums[x] += across[entering + x] - across[leaving + x];
+      }
+    }
+    source = out;
+  }
+  return out;
 }
 
 const coverageCache = new Map<string, Promise<LogoCoverage | null>>();
@@ -657,6 +774,10 @@ function plateRow(
   const perTexel = width / INLAY_SIZE;
   const perLine = span / depth;
   const limit = (2 * span) / height;
+  // Density taps per texel: one where the tile is finer than the logo's
+  // pixels, more where a texel covers several of them.
+  const tapsX = Math.max(1, Math.ceil(perTexel));
+  const tapsY = Math.max(1, Math.ceil(perLine));
   const [distance, left, middle, right] = columns;
   const rowAt = (y: number) => {
     const fy = Math.min(height - 1, Math.max(0, y - 0.5));
@@ -667,29 +788,41 @@ function plateRow(
     samples[top + t] * (1 - ty) + samples[bottom + t] * ty;
   for (let line = 0; line < depth; line++) {
     const y = center + ((line + 0.5) / depth - 0.5) * span;
-    const yFrom = Math.max(0, Math.floor(y - perLine / 2));
-    const yTo = Math.min(height, Math.ceil(y + perLine / 2));
     const above = rowAt(y - 1);
     const here = rowAt(y);
     const below = rowAt(y + 1);
     const cy = Math.min(halfHeight - 1, Math.max(0, Math.floor(y / 2)));
     for (let t = 0; t < INLAY_SIZE; t++) {
       const x = (t + 0.5) * perTexel;
-      let sum = 0,
-        count = 0;
-      if (density) {
-        const xFrom = Math.floor(t * perTexel);
-        const xTo = Math.min(width, Math.ceil((t + 1) * perTexel));
-        for (let py = yFrom; py < yTo; py++)
-          for (let px = xFrom; px < xTo; px++) {
-            const i = py * width + px;
-            if (glass.value[i] < 0.5) continue;
-            sum += density(i);
-            count++;
+      // The density is defined at every pixel (past the ink it continues the
+      // ink's), so it is read smoothly between pixels: a texel is usually
+      // smaller than a pixel of the logo, and picking whole pixels would
+      // print the raster's steps into the glass.
+      let sum = 0;
+      if (density)
+        for (let sy = 0; sy < tapsY; sy++) {
+          const fy = Math.min(
+            height - 1,
+            Math.max(0, y + ((sy + 0.5) / tapsY - 0.5) * perLine - 0.5),
+          );
+          const y0 = Math.floor(fy);
+          const y1 = Math.min(height - 1, y0 + 1);
+          const ty = fy - y0;
+          for (let sx = 0; sx < tapsX; sx++) {
+            const fx = Math.min(
+              width - 1,
+              Math.max(0, x + ((sx + 0.5) / tapsX - 0.5) * perTexel - 0.5),
+            );
+            const x0 = Math.floor(fx);
+            const x1 = Math.min(width - 1, x0 + 1);
+            const tx = fx - x0;
+            sum +=
+              (density(y0 * width + x0) * (1 - tx) + density(y0 * width + x1) * tx) * (1 - ty) +
+              (density(y1 * width + x0) * (1 - tx) + density(y1 * width + x1) * tx) * ty;
           }
-      }
+        }
       const o = offset + (line * INLAY_SIZE + t) * 4;
-      out[o] = count ? sum / count : 1;
+      out[o] = density ? sum / (tapsX * tapsY) : 1;
       // Logo heights, clamped where it no longer matters (two rows away).
       out[o + 1] = Math.max(-limit, Math.min(limit, at(distance, t, here) / height));
       const gx = at(right, t, here) - at(left, t, here);
@@ -961,6 +1094,34 @@ function glassOf(analysis: Analysis, body: Float32Array, silhouette: boolean) {
     for (let i = 0; i < value.length; i++)
       value[i] =
         silhouette && body[i] < 0.5 ? 1 : white ? Math.min(data[i], 1 - white[i] / 255) : data[i];
+    if (silhouette && white) {
+      // A white line a few pixels wide between the ink and the logo's
+      // outline is the image's edge (antialiasing into a white background, a
+      // light matte), not a gap of the design. With glass on both sides it
+      // would cut a groove along the rim of every disc that reaches it.
+      const fringe = 3;
+      const beyond = new Uint8Array(value.length);
+      const ink = new Uint8Array(value.length);
+      let whitened = false;
+      for (let i = 0; i < value.length; i++) {
+        beyond[i] = body[i] < 0.5 ? 1 : 0;
+        ink[i] = !beyond[i] && value[i] >= 0.5 ? 1 : 0;
+        if (!beyond[i] && !ink[i] && data[i] >= 0.5) whitened = true;
+      }
+      if (whitened) {
+        const toBeyond = distanceSquared(beyond, width, height);
+        const toInk = distanceSquared(ink, width, height);
+        for (let i = 0; i < value.length; i++)
+          if (
+            !beyond[i] &&
+            !ink[i] &&
+            data[i] >= 0.5 &&
+            toBeyond[i] <= fringe * fringe &&
+            toInk[i] <= fringe * fringe
+          )
+            value[i] = 1;
+      }
+    }
     const field = value.slice();
     if (radius >= 1.5) {
       // Melt the outline slightly: blur the glass and redraw its edge at

@@ -10,6 +10,10 @@ export const publishedCatalogRoutes = [
     Page: lazy(() => import('@reactdrops/catalog-ui/pages/depth-field')),
   },
   {
+    path: '/components/logo/enamel-badge',
+    Page: lazy(() => import('@reactdrops/catalog-ui/pages/enamel-badge')),
+  },
+  {
     path: '/components/gallery/fan-gallery',
     Page: lazy(() => import('@reactdrops/catalog-ui/pages/fan-gallery')),
   },

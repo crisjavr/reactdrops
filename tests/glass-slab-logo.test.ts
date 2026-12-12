@@ -12,6 +12,7 @@ import {
 import {
   INLAY_DEPTH,
   INLAY_SIZE,
+  coverageFromPixels,
   recommendSlabCount,
   sliceLogo,
   type LogoCoverage,
@@ -191,6 +192,45 @@ test('selecting a render method switches the geometry at the same row count', ()
   expect(ellipses.inlay).toBeUndefined();
   expect(ellipses.rows.some(({ spans }) => spans.length > 1)).toBe(true);
   expect(sliceLogo(badge, { ...settings, renderMode: 'detailed' }).inlay).toBe(detailed.inlay);
+});
+
+test('glass past the ink keeps the ink density, not the color of empty pixels', () => {
+  // A blue frame on a transparent image: empty pixels are transparent black,
+  // and the frame's outermost pixels carry a darker matte.
+  const size = 120;
+  const data = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const edge = Math.max(Math.abs(x - 59.5), Math.abs(y - 59.5));
+      if (edge > 50 || edge < 20) continue;
+      const fringe = edge > 49 || edge < 21;
+      data.set(fringe ? [40, 80, 120, 255] : [110, 170, 220, 255], (y * size + x) * 4);
+    }
+  const coverage = coverageFromPixels({ width: size, height: size, data })!;
+  expect(coverage.width).toBe(102);
+  // 85 is the main color's density; the hole and the matte would read as
+  // 255 and about 190.
+  expect(Math.min(...coverage.tone!)).toBeGreaterThanOrEqual(84);
+  expect(Math.max(...coverage.tone!)).toBeLessThanOrEqual(86);
+});
+
+test('a white line along the outline is the image edge, not a gap', () => {
+  // A disc with a white matte three pixels wide and a white bar through it.
+  const disc = mask(200, 200, (x, y) => Math.hypot(x - 100, y - 100) <= 95);
+  const white = new Uint8Array(200 * 200);
+  for (let y = 0; y < 200; y++)
+    for (let x = 0; x < 200; x++) {
+      const matte = Math.hypot(x + 0.5 - 100, y + 0.5 - 100) > 92;
+      if (matte || Math.abs(x + 0.5 - 100) < 10) white[y * 200 + x] = 255;
+    }
+  const layout = sliceLogo({ ...disc, white }, { ...options, renderMode: 'detailed' });
+  const { data, size, depth } = layout.inlay!;
+  // Row 5 from the bottom is cut at y = 90, where the matte spans x 5.5..8.5.
+  const middle = (5 * depth + (depth >> 1)) * size;
+  const edge = (x: number) => data[(middle + Math.floor(((x + 0.5) * size) / 200)) * 4 + 1];
+  expect(edge(7)).toBeLessThan(0);
+  expect(edge(30)).toBeLessThan(0);
+  expect(edge(100)).toBeGreaterThan(0);
 });
 
 test('a two-tone logo inlays its lighter color and a single-color logo has none', () => {

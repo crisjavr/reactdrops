@@ -22,6 +22,7 @@
 !/apps/catalog/public-release/license.txt
 !/apps/catalog/public-release/r/chromatic-button.json
 !/apps/catalog/public-release/r/depth-field.json
+!/apps/catalog/public-release/r/enamel-badge.json
 !/apps/catalog/public-release/r/fan-gallery.json
 !/apps/catalog/public-release/r/fluid-ripples.json
 !/apps/catalog/public-release/r/fractal-glass.json
@@ -45,6 +46,7 @@
 !/packages/catalog-data/package.json
 !/packages/catalog-data/src/components/chromatic-button.json
 !/packages/catalog-data/src/components/depth-field.json
+!/packages/catalog-data/src/components/enamel-badge.json
 !/packages/catalog-data/src/components/fan-gallery.json
 !/packages/catalog-data/src/components/fluid-agent-orb.json
 !/packages/catalog-data/src/components/fluid-ripples.json
@@ -59,6 +61,7 @@
 !/packages/catalog-data/src/components/topographic-terrain.json
 !/packages/catalog-data/src/generated/chromatic-button-source.ts
 !/packages/catalog-data/src/generated/depth-field-source.ts
+!/packages/catalog-data/src/generated/enamel-badge-source.ts
 !/packages/catalog-data/src/generated/fan-gallery-source.ts
 !/packages/catalog-data/src/generated/fluid-agent-orb-source.ts
 !/packages/catalog-data/src/generated/fluid-ripples-source.ts
@@ -80,6 +83,19 @@
 !/packages/catalog-ui/package.json
 !/packages/catalog-ui/src/assets/chromatic-button-preview.webp
 !/packages/catalog-ui/src/assets/depth-field-preview.webp
+!/packages/catalog-ui/src/assets/enamel-badge-preview-dark.webp
+!/packages/catalog-ui/src/assets/enamel-badge-preview-light.webp
+!/packages/catalog-ui/src/assets/enamel-badge/CREDITS.md
+!/packages/catalog-ui/src/assets/enamel-badge/TUX-README.txt
+!/packages/catalog-ui/src/assets/enamel-badge/amazon.svg
+!/packages/catalog-ui/src/assets/enamel-badge/chrome.svg
+!/packages/catalog-ui/src/assets/enamel-badge/figma.svg
+!/packages/catalog-ui/src/assets/enamel-badge/google.svg
+!/packages/catalog-ui/src/assets/enamel-badge/meta.svg
+!/packages/catalog-ui/src/assets/enamel-badge/microsoft.svg
+!/packages/catalog-ui/src/assets/enamel-badge/spotify.svg
+!/packages/catalog-ui/src/assets/enamel-badge/tux.svg
+!/packages/catalog-ui/src/assets/enamel-badge/youtube.svg
 !/packages/catalog-ui/src/assets/fan-gallery-preview.webp
 !/packages/catalog-ui/src/assets/fluid-ripples-preview.webp
 !/packages/catalog-ui/src/assets/fractal-glass-preview.webp
@@ -138,6 +154,10 @@
 !/packages/catalog-ui/src/depth-field-page.tsx
 !/packages/catalog-ui/src/dropdown-surface.css
 !/packages/catalog-ui/src/dropdown-surface.tsx
+!/packages/catalog-ui/src/enamel-badge-collage.ts
+!/packages/catalog-ui/src/enamel-badge-examples.ts
+!/packages/catalog-ui/src/enamel-badge-page.css
+!/packages/catalog-ui/src/enamel-badge-page.tsx
 !/packages/catalog-ui/src/fan-gallery-page.css
 !/packages/catalog-ui/src/fan-gallery-page.tsx
 !/packages/catalog-ui/src/fluid-agent-orb-page.css
@@ -205,6 +225,11 @@
 !/packages/components/src/depth-field/depth-model.ts
 !/packages/components/src/depth-field/depth-renderer.ts
 !/packages/components/src/depth-field/index.ts
+!/packages/components/src/enamel-badge/enamel-badge.tsx
+!/packages/components/src/enamel-badge/enamel-material.ts
+!/packages/components/src/enamel-badge/enamel-studio.ts
+!/packages/components/src/enamel-badge/enamel-worker.ts
+!/packages/components/src/enamel-badge/index.ts
 !/packages/components/src/fan-gallery/fan-gallery.css
 !/packages/components/src/fan-gallery/fan-gallery.tsx
 !/packages/components/src/fan-gallery/fan-layout.ts
@@ -304,6 +329,7 @@
 !/public-files.json
 !/registry/chromatic-button.json
 !/registry/depth-field.json
+!/registry/enamel-badge.json
 !/registry/fan-gallery.json
 !/registry/fluid-ripples.json
 !/registry/fractal-glass.json
@@ -323,6 +349,7 @@
 !/scripts/install-release-guards.mjs
 !/scripts/package-chromatic-button.mjs
 !/scripts/package-depth-field.mjs
+!/scripts/package-enamel-badge.mjs
 !/scripts/package-fan-gallery.mjs
 !/scripts/package-fluid-ripples.mjs
 !/scripts/package-fractal-glass.mjs
@@ -338,6 +365,8 @@
 !/scripts/registry-license.mjs
 !/scripts/secret-patterns.mjs
 !/scripts/sync-registry.mjs
+!/tests/enamel-badge-collage.test.ts
+!/tests/enamel-badge.test.tsx
 !/tests/fluid-agent-orb-patterns.test.ts
 !/tests/fluid-agent-orb-search-curve.test.ts
 !/tests/fluid-agent-orb-speech.test.ts
