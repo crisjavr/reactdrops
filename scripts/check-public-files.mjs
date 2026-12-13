@@ -121,7 +121,9 @@ export function checkPublicFiles({ auditGit = true } = {}) {
     if (!/\.(?:ts|tsx|mjs|mts)$/.test(file)) return;
     const imports = ts.preProcessFile(content.toString('utf8'), true, true).importedFiles;
     for (const { fileName: id } of imports) {
-      if (id.startsWith('.')) publicDependency(resolve(root, dirname(file), id), file);
+      // Like CSS, a Vite query (`?url`, `?raw`) names the same file, which must be public.
+      if (id.startsWith('.'))
+        publicDependency(resolve(root, dirname(file), id.split(/[?#]/)[0]), file);
       else if (id.startsWith('@reactdrops/')) {
         const [name, entry] =
           [...packageEntries].find(([name]) => id === name || id.startsWith(name + '/')) ?? [];

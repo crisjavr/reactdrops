@@ -24,6 +24,9 @@ import {
   scatterPins,
 } from './enamel-badge-collage';
 import { badgeExamples } from './enamel-badge-examples';
+// An asset import resolves on the server too; `new URL(…, import.meta.url)`
+// throws in the Cloudflare Worker and broke a reload of this page.
+import tuxNotice from './assets/enamel-badge/TUX-README.txt?url&no-inline';
 import './catalog.css';
 import './enamel-badge-page.css';
 
@@ -297,9 +300,7 @@ export default function EnamelBadgePage() {
         <p className="enamel-credits">
           Demo artwork · <a href="https://commons.wikimedia.org/wiki/File:Tux.svg">Tux</a> by Larry
           Ewing with The GIMP, vectorized by Simon Budig and Garrett LeSage.{' '}
-          <a href={new URL('./assets/enamel-badge/TUX-README.txt', import.meta.url).href}>
-            Copyright notice
-          </a>
+          <a href={tuxNotice}>Copyright notice</a>
         </p>
       }
       prompt={prompt(code)}
