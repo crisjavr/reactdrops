@@ -1402,7 +1402,7 @@
   line-height: 1;
   opacity: 0;
   pointer-events: none;
-  transform: translate(-50%, 0.25rem);
+  transform: translate(var(--tooltip-offset, -50%), 0.25rem);
   transition:
     opacity 140ms ease,
     transform 140ms ease;
@@ -1412,7 +1412,7 @@
 .component-viewport-controls button:hover::after,
 .component-viewport-controls button:focus-visible::after {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: translate(var(--tooltip-offset, -50%), 0);
 }
 
 .component-view-tabs {
@@ -2323,6 +2323,12 @@
   /* Copy prompt stays left; favorite and the viewport switch move right. */
   .component-header-actions .component-favorite-button {
     margin-left: auto;
+  }
+
+  .component-viewport-controls button::after {
+    --tooltip-offset: 0%;
+    right: 0;
+    left: auto;
   }
 
   .component-controls-section .component-controls {

@@ -22,7 +22,8 @@
     "./depth-field": "./src/depth-field/index.ts",
     "./fluid-ripples": "./src/fluid-ripples/index.ts",
     "./glass-slab-logo": "./src/glass-slab-logo/index.ts",
-    "./enamel-badge": "./src/enamel-badge/index.ts"
+    "./enamel-badge": "./src/enamel-badge/index.ts",
+    "./radial-echo": "./src/radial-echo/index.ts"
   },
   "peerDependencies": {
     "@gsap/react": ">=2.1.0",
@@ -105,6 +106,11 @@
     "src/liquid-glass-orb/index.ts",
     "src/liquid-glass-orb/liquid-glass-orb.tsx",
     "src/public-index.ts",
+    "src/radial-echo/index.ts",
+    "src/radial-echo/radial-echo-renderer.ts",
+    "src/radial-echo/radial-echo-shaders.ts",
+    "src/radial-echo/radial-echo.css",
+    "src/radial-echo/radial-echo.tsx",
     "src/refracted-text/LIBRESTILE-LICENSE.txt",
     "src/refracted-text/index.ts",
     "src/refracted-text/refracted-glyph-rounding.ts",

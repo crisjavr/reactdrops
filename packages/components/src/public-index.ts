@@ -19,3 +19,4 @@ export * from './depth-field';
 export * from './fluid-ripples';
 export * from './enamel-badge';
 export * from './glass-slab-logo';
+export * from './radial-echo';

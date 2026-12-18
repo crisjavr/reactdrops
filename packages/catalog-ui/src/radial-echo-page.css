@@ -1,0 +1,172 @@
+.component-showcase:has(.radial-echo-demo),
+.component-preview-canvas:has(.radial-echo-demo) {
+  min-height: 0;
+}
+
+.component-showcase:has(.radial-echo-demo) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.component-preview-canvas:has(.radial-echo-demo) {
+  background: transparent;
+}
+
+.component-showcase .component-preview-stage:has(> .radial-echo-demo) {
+  padding: 0;
+  min-height: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.radial-echo-demo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 0;
+  margin-inline: auto;
+}
+
+.radial-echo-demo > .radial-echo {
+  width: 100%;
+  max-width: 100%;
+  height: 100% !important;
+}
+
+.radial-echo-presets {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: inherit;
+}
+
+@container (width < 520px) {
+  .radial-echo-presets .reveal-field {
+    grid-template-columns: 1fr;
+    gap: 0;
+    padding: 7px 8px 29px;
+  }
+
+  .radial-echo-presets .reveal-field > .reveal-select > button[role='combobox'] {
+    justify-content: space-between;
+    padding: 21px 8px 0;
+  }
+}
+
+.echo-points {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 164px), 1fr));
+  gap: inherit;
+}
+
+.reveal-field.echo-point {
+  grid-column: 1 / -1;
+  grid-template-columns: 1fr auto;
+  gap: 0;
+  padding: 0 10px 10px;
+}
+
+.echo-points .reveal-field.echo-point {
+  grid-column: auto;
+}
+
+.echo-point-reset {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: var(--reveal-control-height);
+  margin-right: -8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--theme-ink-muted);
+  cursor: pointer;
+}
+
+.echo-point-reset:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.echo-point-reset:enabled:hover {
+  color: var(--theme-ink);
+}
+
+.echo-point-reset svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.echo-point-plane {
+  --point-line: color-mix(in srgb, var(--theme-ink) 13%, transparent);
+  grid-column: 1 / -1;
+  position: relative;
+  height: 112px;
+  margin: 7px;
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+}
+
+.echo-point-plane::before {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border-radius: 5px;
+  background:
+    linear-gradient(var(--point-line) 0 0) center / 1px 100% no-repeat,
+    linear-gradient(var(--point-line) 0 0) center / 100% 1px no-repeat,
+    radial-gradient(
+        circle,
+        color-mix(in srgb, var(--theme-ink) 18%, transparent) 0.8px,
+        transparent 1px
+      )
+      center / 12px 12px,
+    color-mix(in srgb, var(--theme-ink) 3%, transparent);
+}
+
+.echo-point-frame {
+  position: absolute;
+  border: 1px solid color-mix(in srgb, var(--theme-ink) 26%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--theme-background) 55%, transparent);
+}
+
+.echo-point-dot {
+  position: absolute;
+  translate: -50% -50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--theme-ink);
+  border: 2px solid var(--theme-background);
+  outline: 1px solid var(--point-line);
+  cursor: grab;
+}
+
+.echo-point-plane:active,
+.echo-point-plane:active .echo-point-dot {
+  cursor: grabbing;
+}
+
+.component-controls .echo-point-plane input[type='range'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.echo-point-plane:has(:focus-visible)::before,
+.reveal-field .echo-point-reset:focus-visible {
+  outline: 2px solid var(--theme-ink-muted);
+  outline-offset: 1px;
+}

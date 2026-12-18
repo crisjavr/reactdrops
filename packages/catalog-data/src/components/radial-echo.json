@@ -1,0 +1,416 @@
+{
+  "slug": "radial-echo",
+  "name": "Radial Echo",
+  "family": {
+    "slug": "background",
+    "name": "Background"
+  },
+  "version": "1.0.0",
+  "description": "A looping radial gradient with expanding echoes, five customizable colors, soft radial blur, and fine grain.",
+  "access": "free",
+  "status": "published",
+  "visibility": "catalog",
+  "featured": false,
+  "drop": 37,
+  "publishedAt": "2026-12-18",
+  "styles": [
+    "gradient",
+    "radial",
+    "grain"
+  ],
+  "types": [
+    "background"
+  ],
+  "interactions": [
+    "automatic"
+  ],
+  "technologies": [
+    "webgl",
+    "css"
+  ],
+  "scopes": [
+    "component"
+  ],
+  "compatibility": [
+    "react",
+    "vite",
+    "next-js",
+    "responsive",
+    "reduced-motion"
+  ],
+  "dependencies": [],
+  "controls": [
+    {
+      "name": "radius",
+      "label": "Circle radius",
+      "type": "number",
+      "defaultValue": 0.59817508,
+      "min": 0.01,
+      "max": 4,
+      "step": 0.01,
+      "description": "Radius of the starting circle relative to the shorter side, before zoom."
+    },
+    {
+      "name": "zoom",
+      "label": "Zoom",
+      "type": "number",
+      "defaultValue": 1,
+      "min": 0.1,
+      "max": 8,
+      "step": 0.05,
+      "description": "Scale the whole composition around its center."
+    },
+    {
+      "name": "ringScale",
+      "label": "Stripe width (%)",
+      "type": "number",
+      "defaultValue": 1.1,
+      "min": 1.01,
+      "max": 2,
+      "step": 0.01,
+      "description": "Increase the width for thicker stripes or lower it for more stripes. A width of 20% uses a ringScale of 1.2."
+    },
+    {
+      "name": "ringRotation",
+      "label": "Echo rotation (deg)",
+      "type": "number",
+      "defaultValue": 3,
+      "min": -90,
+      "max": 90,
+      "step": 1,
+      "description": "Rotate each echo relative to the previous one."
+    },
+    {
+      "name": "repeatX",
+      "label": "Repeat shift X",
+      "type": "number",
+      "defaultValue": -0.0451815,
+      "min": -1.5,
+      "max": 1.5,
+      "step": 0.01,
+      "description": "Horizontal shift between repeated circles, relative to their starting radius."
+    },
+    {
+      "name": "repeatY",
+      "label": "Repeat shift Y",
+      "type": "number",
+      "defaultValue": -0.04958276,
+      "min": -1.5,
+      "max": 1.5,
+      "step": 0.01,
+      "description": "Vertical shift between repeated circles, relative to their starting radius."
+    },
+    {
+      "name": "centerX",
+      "label": "Center X",
+      "type": "number",
+      "defaultValue": 1.49012047,
+      "min": -3,
+      "max": 4,
+      "step": 0.01,
+      "description": "Horizontal position of the echo center. 0 is the left edge and 1 is the right edge."
+    },
+    {
+      "name": "centerY",
+      "label": "Center Y",
+      "type": "number",
+      "defaultValue": 0.1,
+      "min": -3,
+      "max": 4,
+      "step": 0.01,
+      "description": "Vertical position of the echo center. 0 is the top edge and 1 is the bottom edge."
+    },
+    {
+      "name": "gradientX",
+      "label": "Gradient X",
+      "type": "number",
+      "defaultValue": 0.22723455,
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "description": "Move the color center horizontally within each circle, relative to its radius."
+    },
+    {
+      "name": "gradientY",
+      "label": "Gradient Y",
+      "type": "number",
+      "defaultValue": 0.67983673,
+      "min": -2,
+      "max": 2,
+      "step": 0.01,
+      "description": "Move the color center vertically within each circle, relative to its radius."
+    },
+    {
+      "name": "gradientRadius",
+      "label": "Gradient spread",
+      "type": "number",
+      "defaultValue": 1.81203804,
+      "min": 0.05,
+      "max": 6,
+      "step": 0.01,
+      "description": "Spread the five colors across each echo."
+    },
+    {
+      "name": "gradientCurve",
+      "label": "Gradient falloff",
+      "type": "number",
+      "defaultValue": 0.80607792,
+      "min": 0.3,
+      "max": 3,
+      "step": 0.01,
+      "description": "Change how quickly colors spread outward from each gradient center. One gives a linear radial ramp."
+    },
+    {
+      "name": "darkColor",
+      "label": "Color 1",
+      "type": "color",
+      "defaultValue": "#5020aa",
+      "description": "The gradient starts and ends with this color. Its position is fixed."
+    },
+    {
+      "name": "blueColor",
+      "label": "Color 2",
+      "type": "color",
+      "defaultValue": "#ee4b9a",
+      "description": "The color between Color 1 and Color 3 in the repeating gradient."
+    },
+    {
+      "name": "pinkColor",
+      "label": "Color 3",
+      "type": "color",
+      "defaultValue": "#ff471a",
+      "description": "The color between Color 2 and Color 4 in the repeating gradient."
+    },
+    {
+      "name": "redColor",
+      "label": "Color 4",
+      "type": "color",
+      "defaultValue": "#ffcf78",
+      "description": "The color between Color 3 and Color 5 in the repeating gradient."
+    },
+    {
+      "name": "wineColor",
+      "label": "Color 5",
+      "type": "color",
+      "defaultValue": "#fbe0fd",
+      "description": "The color between Color 4 and Color 1 in the repeating gradient."
+    },
+    {
+      "name": "blueStop",
+      "label": "Color 2 position",
+      "type": "number",
+      "defaultValue": 0.182906,
+      "min": 0.005,
+      "max": 0.98,
+      "step": 0.01,
+      "description": "Move Color 2 along the gradient between Color 1 and Color 3. Lower values move it closer to the start of the cycle."
+    },
+    {
+      "name": "pinkStop",
+      "label": "Color 3 position",
+      "type": "number",
+      "defaultValue": 0.407362,
+      "min": 0.01,
+      "max": 0.985,
+      "step": 0.01,
+      "description": "Move Color 3 along the gradient between Color 2 and Color 4. Lower values move it closer to the start of the cycle."
+    },
+    {
+      "name": "redStop",
+      "label": "Color 4 position",
+      "type": "number",
+      "defaultValue": 0.6086878,
+      "min": 0.015,
+      "max": 0.99,
+      "step": 0.01,
+      "description": "Move Color 4 along the gradient between Color 3 and Color 5. Lower values move it closer to the start of the cycle."
+    },
+    {
+      "name": "wineStop",
+      "label": "Color 5 position",
+      "type": "number",
+      "defaultValue": 0.78031933,
+      "min": 0.02,
+      "max": 0.995,
+      "step": 0.01,
+      "description": "Move Color 5 along the gradient between Color 4 and Color 1. Lower values move it closer to the start of the cycle."
+    },
+    {
+      "name": "colorBalance",
+      "label": "Color balance",
+      "type": "number",
+      "defaultValue": 0.6,
+      "min": -1,
+      "max": 1,
+      "step": 0.01,
+      "description": "Shift the palette distribution toward the inner or outer colors."
+    },
+    {
+      "name": "speed",
+      "label": "Speed (cycles/s)",
+      "type": "number",
+      "defaultValue": 0.035,
+      "min": -0.3,
+      "max": 0.3,
+      "step": 0.001,
+      "description": "Animation cycles per second. Zero holds the frame; negative values reverse playback."
+    },
+    {
+      "name": "phase",
+      "label": "Starting phase",
+      "type": "number",
+      "defaultValue": 0,
+      "min": 0,
+      "max": 1,
+      "step": 0.005,
+      "description": "Starting position in the animation cycle. Zero and one show the same cycle position."
+    },
+    {
+      "name": "paused",
+      "label": "Paused",
+      "type": "boolean",
+      "defaultValue": false,
+      "description": "Hold the current frame and continue from the same position when resumed."
+    },
+    {
+      "name": "blur",
+      "label": "Radial softness",
+      "type": "number",
+      "defaultValue": 0.04,
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "description": "Soften the radial echoes while keeping the outer strips clearly defined."
+    },
+    {
+      "name": "blurCenterX",
+      "label": "Softness center X",
+      "type": "number",
+      "defaultValue": 0.5,
+      "min": -2,
+      "max": 3,
+      "step": 0.01,
+      "description": "Horizontal origin of radial softness. 0 is the left edge and 1 is the right edge."
+    },
+    {
+      "name": "blurCenterY",
+      "label": "Softness center Y",
+      "type": "number",
+      "defaultValue": 0.45,
+      "min": -2,
+      "max": 3,
+      "step": 0.01,
+      "description": "Vertical origin of radial softness. 0 is the top edge and 1 is the bottom edge."
+    },
+    {
+      "name": "grain",
+      "label": "Grain amount",
+      "type": "number",
+      "defaultValue": 0,
+      "min": 0,
+      "max": 0.2,
+      "step": 0.005,
+      "description": "Strength of the fixed fine texture. Zero removes grain."
+    },
+    {
+      "name": "grainSize",
+      "label": "Grain size (px)",
+      "type": "number",
+      "defaultValue": 1,
+      "min": 0.5,
+      "max": 4,
+      "step": 0.1,
+      "description": "Size of the grain in CSS pixels."
+    },
+    {
+      "name": "seed",
+      "label": "Grain seed",
+      "type": "number",
+      "defaultValue": 1,
+      "min": 0,
+      "max": 65535,
+      "step": 1,
+      "description": "Choose a repeatable arrangement of the grain."
+    },
+    {
+      "name": "maxFps",
+      "label": "Frame rate limit",
+      "type": "number",
+      "defaultValue": 120,
+      "min": 1,
+      "max": 120,
+      "step": 1,
+      "description": "Maximum frames per second, up to 120. Playback follows the display refresh rate; lower limits reduce work per second."
+    },
+    {
+      "name": "resolutionScale",
+      "label": "Resolution scale",
+      "type": "number",
+      "defaultValue": 0.8,
+      "min": 0.1,
+      "max": 1,
+      "step": 0.05,
+      "description": "Render at a fraction of the display resolution. Lower values soften detail and reduce rendering work."
+    },
+    {
+      "name": "maxDpr",
+      "label": "Pixel density limit",
+      "type": "number",
+      "defaultValue": 1.5,
+      "min": 0.5,
+      "max": 2,
+      "step": 0.1,
+      "description": "Maximum pixel density used for rendering on high-density screens."
+    },
+    {
+      "name": "maxPixels",
+      "label": "Rendering pixel limit",
+      "type": "number",
+      "defaultValue": 1080000,
+      "min": 16000,
+      "max": 2073600,
+      "step": 16000,
+      "description": "Maximum number of pixels rendered per frame, independent of the container size."
+    },
+    {
+      "name": "blurSamples",
+      "label": "Softness quality",
+      "type": "number",
+      "defaultValue": 25,
+      "min": 8,
+      "max": 64,
+      "step": 1,
+      "description": "Samples used for radial softness. More samples smooth wide blur; fewer samples use less work per pixel."
+    },
+    {
+      "name": "colorPhase",
+      "label": "Color offset",
+      "type": "number",
+      "defaultValue": 0.23101155,
+      "min": 0,
+      "max": 1,
+      "step": 0.01,
+      "description": "Shift the palette independently of the position in the flow."
+    },
+    {
+      "name": "flow",
+      "label": "Gradient flow",
+      "type": "number",
+      "defaultValue": 1,
+      "min": 0,
+      "max": 2,
+      "step": 0.05,
+      "description": "Amount of movement in the geometry. Zero keeps the geometry still; smooth motion maintains constant palette speed."
+    },
+    {
+      "name": "motionSmoothness",
+      "label": "Motion smoothing",
+      "type": "number",
+      "defaultValue": 1,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "description": "Blend between held poses and constant palette speed with gentle flowing arcs. One removes pauses and bursts of speed."
+    }
+  ]
+}

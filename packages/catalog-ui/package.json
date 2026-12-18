@@ -23,7 +23,8 @@
     "./pages/depth-field": "./src/depth-field-page.tsx",
     "./pages/fluid-ripples": "./src/fluid-ripples-page.tsx",
     "./pages/glass-slab-logo": "./src/glass-slab-logo-page.tsx",
-    "./pages/enamel-badge": "./src/enamel-badge-page.tsx"
+    "./pages/enamel-badge": "./src/enamel-badge-page.tsx",
+    "./pages/radial-echo": "./src/radial-echo-page.tsx"
   },
   "dependencies": {
     "@reactdrops/catalog-data": "workspace:*",
@@ -64,6 +65,7 @@
     "src/assets/liquid-glass-logo-preview-dark.webp",
     "src/assets/liquid-glass-logo-preview-light.webp",
     "src/assets/liquid-glass-orb-preview.webp",
+    "src/assets/radial-echo-preview.webp",
     "src/assets/refracted-text-preview.webp",
     "src/assets/shape-physics-preview.webp",
     "src/assets/showcase-pointer-preview.svg",
@@ -142,6 +144,9 @@
     "src/popup-motion-settings.ts",
     "src/preview-activation.ts",
     "src/public-index.ts",
+    "src/radial-echo-page.css",
+    "src/radial-echo-page.tsx",
+    "src/radial-echo-point.tsx",
     "src/refracted-text-page.css",
     "src/refracted-text-page.tsx",
     "src/shape-physics-page.css",

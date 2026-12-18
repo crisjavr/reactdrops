@@ -1,6 +1,7 @@
 import type { ComponentMetadata } from '@reactdrops/catalog-data/catalog';
 import { componentPath } from '@reactdrops/catalog-data/publication';
 import { Link } from 'react-router';
+import radialEchoPreview from './assets/radial-echo-preview.webp';
 import depthFieldPreview from './assets/depth-field-preview.webp';
 import fractalGlassPreview from './assets/fractal-glass-preview.webp';
 import refractedTextPreview from './assets/refracted-text-preview.webp';
@@ -54,7 +55,9 @@ export function CatalogComponentCard({ component }: { component: ComponentMetada
                         ? topographicFlowPreview
                         : component.slug === 'chromatic-button'
                           ? chromaticButtonPreview
-                          : null;
+                          : component.slug === 'radial-echo'
+                            ? radialEchoPreview
+                            : null;
   const themed = themedPreviews[component.slug];
   return (
     <Link

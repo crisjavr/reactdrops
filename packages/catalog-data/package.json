@@ -21,7 +21,8 @@
     "./sources/fluid-ripples": "./src/generated/fluid-ripples-source.ts",
     "./home-carousel-items": "./src/home-carousel-items.ts",
     "./sources/glass-slab-logo": "./src/generated/glass-slab-logo-source.ts",
-    "./sources/enamel-badge": "./src/generated/enamel-badge-source.ts"
+    "./sources/enamel-badge": "./src/generated/enamel-badge-source.ts",
+    "./sources/radial-echo": "./src/generated/radial-echo-source.ts"
   },
   "dependencies": {
     "@reactdrops/component-schema": "workspace:*"
@@ -37,6 +38,7 @@
     "src/components/fractal-glass.json",
     "src/components/glass-slab-logo.json",
     "src/components/liquid-glass-logo.json",
+    "src/components/radial-echo.json",
     "src/components/refracted-text.json",
     "src/components/shape-physics.json",
     "src/components/showcase-pointer.json",
@@ -52,6 +54,7 @@
     "src/generated/fractal-glass-source.ts",
     "src/generated/glass-slab-logo-source.ts",
     "src/generated/liquid-glass-logo-source.ts",
+    "src/generated/radial-echo-source.ts",
     "src/generated/refracted-text-source.ts",
     "src/generated/shape-physics-source.ts",
     "src/generated/showcase-pointer-source.ts",

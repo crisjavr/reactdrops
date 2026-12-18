@@ -35,3 +35,4 @@ export { depthFieldSourceFiles, depthFieldUsage } from './generated/depth-field-
 export { fluidRipplesSourceFiles, fluidRipplesUsage } from './generated/fluid-ripples-source';
 export { enamelBadgeSourceFiles, enamelBadgeUsage } from './generated/enamel-badge-source';
 export { glassSlabLogoSourceFiles, glassSlabLogoUsage } from './generated/glass-slab-logo-source';
+export { radialEchoSourceFiles, radialEchoUsage } from './generated/radial-echo-source';

@@ -10,6 +10,7 @@ import { packageTopographicTerrain } from './package-topographic-terrain.mjs';
 import { packageFanGallery } from './package-fan-gallery.mjs';
 import { packageShapePhysics } from './package-shape-physics.mjs';
 import { packageTopographicFlow } from './package-topographic-flow.mjs';
+import { packageRadialEcho } from './package-radial-echo.mjs';
 import { packageEnamelBadge } from './package-enamel-badge.mjs';
 import { packageGlassSlabLogo } from './package-glass-slab-logo.mjs';
 import { packageLiquidGlassLogo } from './package-liquid-glass-logo.mjs';
@@ -34,6 +35,13 @@ assert.deepEqual(
 );
 const options = await resolveConfig(resolve(root, 'package.json'));
 const releases = {
+  'radial-echo': {
+    sourceSlug: 'radial-echo',
+    symbol: 'RadialEcho',
+    prefix: 'radialEcho',
+    package: () => packageRadialEcho(root),
+    element: '<RadialEcho height={480} />',
+  },
   'fluid-ripples': {
     sourceSlug: 'fluid-ripples',
     symbol: 'FluidTyping',
