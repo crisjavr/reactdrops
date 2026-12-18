@@ -5,7 +5,6 @@
 
 .component-showcase:has(.radial-echo-demo) {
   border: 0;
-  border-radius: 0;
   background: transparent;
 }
 
@@ -18,6 +17,10 @@
   min-height: 0;
   background: transparent;
   box-shadow: none;
+}
+
+.component-showcase:not(.is-fullscreen) .component-preview-stage:has(> .radial-echo-demo) {
+  border-radius: var(--radius-2xl);
 }
 
 .radial-echo-demo {
