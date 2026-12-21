@@ -102,7 +102,7 @@ const properties = [
     name: 'onViewChange',
     type: '({ yaw, tilt, rotation }) => void',
     defaultValue: '—',
-    description: 'Called once when a drag ends with the final angles in degrees.',
+    description: 'Reports the final angles in degrees after an orbit or spin gesture.',
   },
   {
     name: 'onLogoError',
@@ -194,6 +194,7 @@ function PinCollage({
 export default function EnamelBadgePage() {
   const cache = useEnamelBadgeCache();
   const [settings, setValues] = useState(defaults);
+  const [theme, setTheme] = useState('auto');
   const [pose, setPose] = useState<Pick<EnamelBadgeSettings, 'yaw' | 'tilt' | 'rotation'>>();
   const [example, setExample] = useState<Example>('collection');
   const [upload, setUpload] = useState<{ name: string; src: string }>();
@@ -314,9 +315,32 @@ export default function EnamelBadgePage() {
           language: 'typescript' as const,
         })),
       ]}
+      previewActions={
+        values.mode === '3d' &&
+        values.interactive && (
+          <span className="enamel-actions" role="group" aria-label="Drag action">
+            {(
+              [
+                ['orbit', '3D', 'Drag to turn and tilt'],
+                ['spin', 'Spin', 'Drag around the center to spin (Shift + drag)'],
+              ] as const
+            ).map(([dragMode, label, title]) => (
+              <button
+                key={dragMode}
+                type="button"
+                title={title}
+                aria-pressed={values.dragMode === dragMode}
+                onClick={() => setValues((old) => ({ ...old, dragMode }))}
+              >
+                {label}
+              </button>
+            ))}
+          </span>
+        )
+      }
       preview={
         <div className="component-background-preview">
-          <div className="enamel-board" data-mode={values.mode}>
+          <div className="enamel-board" data-mode={values.mode} data-appearance={theme}>
             {collection ? (
               <PinCollage cache={cache} pins={pins} values={values} />
             ) : (
@@ -416,8 +440,24 @@ export default function EnamelBadgePage() {
               {error && (
                 <span role="alert">Could not read this logo. Try a transparent PNG or SVG.</span>
               )}
+              <ControlField
+                label="Theme"
+                description="Follow the site theme or choose a preview background. Black is solid with no gradient. PNG exports stay transparent."
+              >
+                <SelectControl
+                  label="Theme"
+                  value={theme}
+                  options={[
+                    { value: 'auto', label: 'Auto' },
+                    { value: 'light', label: 'Light' },
+                    { value: 'dark', label: 'Dark' },
+                    { value: 'black', label: 'Black' },
+                  ]}
+                  onChange={setTheme}
+                />
+              </ControlField>
               {controls('mode')}
-              {values.mode === '3d' && controls('yaw')}
+              {values.mode === '3d' && controls('yaw', 'pinBack')}
               {controls('background')}
               {!collection && (
                 <div className="reveal-export-action">

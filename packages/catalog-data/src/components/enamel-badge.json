@@ -97,7 +97,7 @@
       "min": -180,
       "max": 180,
       "step": 1,
-      "description": "Rotate the artwork in degrees. Drag a corner in 3D to straighten it near 0°."
+      "description": "Rotate the artwork in degrees. Spin snaps gently into place near 0°."
     },
     {
       "name": "shadow",
@@ -137,11 +137,26 @@
       "description": "Rotate around the horizontal axis. Zero keeps the pin upright."
     },
     {
-      "name": "interactive",
-      "label": "Drag to rotate",
+      "name": "pinBack",
+      "label": "Pin back",
       "type": "boolean",
       "defaultValue": true,
-      "description": "Drag to turn and tilt. Curve the drag near an edge to spin at the same time. Disabled for reduced motion."
+      "description": "Attach a butterfly clutch in 3D. Turn the badge around to see it."
+    },
+    {
+      "name": "interactive",
+      "label": "Enable dragging",
+      "type": "boolean",
+      "defaultValue": true,
+      "description": "Enable 3D drag gestures. Disabled for reduced motion."
+    },
+    {
+      "name": "dragMode",
+      "label": "Drag action",
+      "type": "select",
+      "options": ["orbit", "spin"],
+      "defaultValue": "orbit",
+      "description": "3D (orbit) turns and tilts. In Spin, drag around the center like a dial to rotate the artwork. Hold Shift when starting a drag to spin."
     }
   ]
 }

@@ -4,6 +4,8 @@ import { badgeCamera, drawTiles, uploadBadge, type BadgeTile } from './enamel-st
 import { forwardRef, useEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   bakeBadge,
+  metals,
+  pinRadius,
   clamp,
   prepareLogo,
   readLogo,
@@ -21,7 +23,10 @@ export interface EnamelBadgeSettings extends BadgeMaterial {
   depth: number;
   tilt: number;
   yaw: number;
+  /** Attach a butterfly clutch to the reverse in 3D. */
+  pinBack: boolean;
   interactive: boolean;
+  dragMode: 'orbit' | 'spin';
   shadow: boolean;
 }
 
@@ -38,7 +43,9 @@ export const enamelBadgeDefaults: EnamelBadgeSettings = {
   depth: 8,
   tilt: 18.25,
   yaw: -19.2,
+  pinBack: true,
   interactive: true,
+  dragMode: 'orbit',
   shadow: false,
 };
 
@@ -147,6 +154,71 @@ function releaseWorker(id: number) {
   }
 }
 
+// Canvas fallback uses the same rear plane and mounting point as the studio.
+// Paint parallel slices in depth order so the post is visible even edge-on.
+function projectClutch(
+  ctx: CanvasRenderingContext2D,
+  camera: ReturnType<typeof badgeCamera>,
+  badge: BadgeSurfaces,
+  settings: EnamelBadgeSettings,
+) {
+  const { a, b, c, d, dx, dy, det, sy, cp, sp, pixel } = camera;
+  const { mount, unit } = badge;
+  const radius = pinRadius(
+    mount,
+    unit,
+    (clamp(settings.rim, 4, 0.4) + clamp(settings.padding, 14)) * unit,
+  );
+  const steps = Math.min(96, Math.max(24, Math.ceil((1.5 * radius) / pixel)));
+  const metal = metals[settings.finish];
+  const tint = (light: number) => 'rgb(' + metal.map((v) => Math.round(v * light)).join(',') + ')';
+  const finish = ctx.createLinearGradient(0, -1, 0, 1);
+  [175, 340, 130, 85, 265, 162].forEach((light, i) => finish.addColorStop(i / 5, tint(light)));
+  ctx.save();
+  ctx.translate(a * mount.x + c * mount.y - dx / 2, b * mount.x + d * mount.y - dy / 2);
+  ctx.scale(radius, radius);
+  const k = (det < 0 ? -1 : 1) * Math.max(0, 1.6 / steps - Math.abs(det));
+  const oval = (x: number, w: number, h: number) => {
+    ctx.beginPath();
+    ctx.ellipse(x, 0, w, h, 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  for (let i = 0; i <= steps; i++) {
+    const z = (1.5 * (det < 0 ? i : steps - i)) / steps;
+    ctx.save();
+    ctx.transform(a + k * d, b - k * c, c - k * b, d + k * a, -sy * cp * z, sp * z);
+    ctx.fillStyle = finish;
+    if (z < 0.09) oval(0, 0.34, 0.34);
+    else if (z < 0.23) oval(0, 0.09, 0.09);
+    else if (z < 0.35) {
+      oval(0, 1, 1);
+      ctx.fillStyle = tint(147);
+      oval(0, 0.89, 0.89);
+    } else {
+      if (z < 0.51) oval(0, 0.2, 0.2);
+      if (z > 0.42 && z < 1.1) {
+        const t = (z - 0.42) / 0.68;
+        const x = 0.15 + 0.49 * t;
+        for (const sign of [-1, 1]) oval(sign * x, 0.066, 0.17 + 0.14 * t);
+      }
+      // Opposite sections of the arch meet above the spring leaves.
+      const y = 0.9 * Math.sqrt(Math.max(0, 1 - ((z - 0.3) / 1.2) ** 2));
+      const flare = clamp((y - 0.44) / 0.46);
+      const w = 0.1 + 0.51 * flare ** 2;
+      const h = 0.08 + 0.18 * flare ** 2;
+      ctx.fillStyle = tint(167 + 90 * Math.sin(z * 5.2));
+      for (const sign of [-1, 1]) {
+        ctx.beginPath();
+        ctx.ellipse(0, sign * (y - 0.15 * flare ** 2), w, h, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (y < 0.4) oval(0, 0.1, y + 0.06);
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 // Orthographic projection of a solid extrusion. Each cross section shares
 // the same cached mask. Only its projected origin changes with z.
 function project(canvas: HTMLCanvasElement, badge: BadgeSurfaces, settings: EnamelBadgeSettings) {
@@ -167,6 +239,8 @@ function project(canvas: HTMLCanvasElement, badge: BadgeSurfaces, settings: Enam
   ctx.imageSmoothingQuality = 'high';
   ctx.translate(width / 2, height / 2);
   ctx.scale(scale, scale);
+  const showPin = settings.mode === '3d' && settings.pinBack;
+  if (showPin && det >= 0) projectClutch(ctx, camera, badge, settings);
   const steps = Math.min(96, Math.ceil(Math.hypot(dx, dy) * scale));
   for (let i = steps; i >= 0; i--) {
     const offset = facing * (0.5 - (steps ? i / steps : 0));
@@ -176,6 +250,7 @@ function project(canvas: HTMLCanvasElement, badge: BadgeSurfaces, settings: Enam
     ctx.drawImage(i || det < 0 ? edge : face, -w / 2, -h / 2);
     ctx.restore();
   }
+  if (showPin && det < 0) projectClutch(ctx, camera, badge, settings);
   ctx.restore();
   if (settings.mode === '2d' || !settings.gloss) return;
   ctx.save();
@@ -303,9 +378,14 @@ export const EnamelBadge = forwardRef<HTMLCanvasElement, EnamelBadgeProps>(funct
           y: number;
           span: number;
           moved: boolean;
-          cx: number;
-          cy: number;
-          angle: number;
+          dial?: {
+            cx: number;
+            cy: number;
+            direction: number;
+            deadZone: number;
+          };
+          startYaw: number;
+          startTilt: number;
         }
       | undefined;
 
@@ -452,69 +532,74 @@ export const EnamelBadge = forwardRef<HTMLCanvasElement, EnamelBadgeProps>(funct
         yawOffset = 0;
         schedule();
       }
+      // Pick exactly one gesture at pointer-down. A curved path, a corner
+      // grab or a modifier released halfway through cannot change its meaning.
+      const spin = e.shiftKey || settings.current.dragMode === 'spin';
+      const rad = Math.PI / 180;
       drag = {
         id: e.pointerId,
         x: e.clientX,
         y: e.clientY,
-        cx: box.left + box.width / 2,
-        cy: box.top + box.height / 2,
         span,
-        angle: rotation,
+        dial: spin
+          ? {
+              cx: box.left + box.width / 2,
+              cy: box.top + box.height / 2,
+              direction: Math.cos(yaw * rad) * Math.cos(tilt * rad) < 0 ? -1 : 1,
+              deadZone: Math.max(5, span * 0.055),
+            }
+          : undefined,
+        startYaw: yaw,
+        startTilt: tilt,
         moved: false,
       };
       updateInteraction();
     }
     function move(e: PointerEvent) {
       if (!drag || drag.id !== e.pointerId) return;
-      const samples = e.getCoalescedEvents?.();
-      if (samples?.length) {
-        for (const sample of samples) track(sample);
-      } else track(e);
-      if (drag.moved) schedule();
-    }
-    function track(e: PointerEvent) {
-      if (!drag) return;
-      let dx = e.clientX - drag.x,
-        dy = e.clientY - drag.y;
-      if (dx === 0 && dy === 0) return;
-      preview ??= { yaw, tilt, rotation, time: performance.now() - 12 };
-      drag.moved = true;
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 3) return;
 
-      // Blend the gestures at the current pointer position, even if the
-      // drag started at the centre. Measure each step at its midpoint.
-      const x = drag.x + dx / 2 - drag.cx;
-      const y = drag.y + dy / 2 - drag.cy;
-      const radius = Math.hypot(x, y);
-      const t = clamp((radius / drag.span - 0.16) / 0.21);
-      if (t > 0) {
-        const weight = t * t * (3 - 2 * t);
-        const tx = -y / radius,
-          ty = x / radius;
-        const tangent = tx * dx + ty * dy;
-        // Reverse the apparent spin smoothly as the pin turns through its edge.
-        const rad = Math.PI / 180;
-        const facing = clamp((Math.cos(yaw * rad) * Math.cos(tilt * rad)) / 0.18, 1, -1);
-        const delta = (2 * Math.atan2(tangent, 2 * radius)) / rad;
-        if (Math.abs(delta) > 1e-6) {
-          drag.angle = wrapAngle(drag.angle + facing * weight * delta);
-          // Ease out of the straightening zone instead of jumping 4°.
-          const blend = clamp((Math.abs(drag.angle) - 4) / 10);
-          rotation = drag.angle * blend * (2 - blend);
-        }
-        // Keep radial movement at full strength and some tilt even on a
-        // circular drag. This lets one stroke turn and straighten the pin.
-        const absorbed = 0.7 * weight * Math.abs(facing) * tangent;
-        dx -= tx * absorbed;
-        dy -= ty * absorbed;
+      const dial = drag.dial;
+      let delta = 0;
+      if (dial) {
+        const x = drag.x - dial.cx,
+          y = drag.y - dial.cy;
+        const nextX = e.clientX - dial.cx,
+          nextY = e.clientY - dial.cy;
+        drag.x = e.clientX;
+        drag.y = e.clientY;
+        // Radial movement has no angular component. Re-anchor when the
+        // pointer crosses the hub, where the angle would jump by 180°.
+        const cross = x * nextY - y * nextX;
+        const dot = x * nextX + y * nextY;
+        const inner = dial.deadZone ** 2;
+        if (
+          x * x + y * y < inner ||
+          nextX * nextX + nextY * nextY < inner ||
+          (dot < 0 && cross * cross < inner * (dx * dx + dy * dy))
+        )
+          return;
+        // Signed angular change stays continuous through the ±180° seam.
+        delta = (dial.direction * Math.atan2(cross, dot) * 180) / Math.PI;
+        if (Math.abs(delta) < 1e-6) return;
       }
-      yaw = wrapAngle(yaw + (dx * 240) / drag.span);
-      tilt = wrapAngle(tilt - (dy * 240) / drag.span);
-      drag.x = e.clientX;
-      drag.y = e.clientY;
+      drag.moved = true;
+      preview ??= { yaw, tilt, rotation, time: performance.now() - 12 };
+      if (dial) {
+        rotation = wrapAngle(rotation + delta);
+      } else {
+        yaw = wrapAngle(drag.startYaw + (dx * 240) / drag.span);
+        tilt = wrapAngle(drag.startTilt - (dy * 240) / drag.span);
+      }
+      schedule();
     }
     function endDrag(notify = true) {
       if (!drag) return;
-      const { id, moved } = drag;
+      const { id, moved, dial } = drag;
+      // Keep the grab point under the pointer until the dial is released.
+      if (dial && moved && Math.abs(rotation) <= 3) rotation = 0;
       drag = undefined;
       if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
       updateInteraction();

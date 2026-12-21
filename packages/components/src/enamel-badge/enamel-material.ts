@@ -447,6 +447,33 @@ export const metals = {
   gunmetal: [0.47, 0.49, 0.54],
 };
 
+// Pick a solid mounting point once per texture. Prefer the center, then the
+// upper part of the design when a cutout or a thin stroke crosses the center.
+export function pinMount({ outline, width, height, margin, unit }: PreparedLogo) {
+  const target = unit * 15;
+  const step = Math.max(1, Math.floor(unit * 0.5));
+  let best = -Infinity;
+  let mount = { x: 0, y: 0, clearance: 0 };
+  for (let j = margin; j < height - margin; j += step) {
+    for (let i = margin; i < width - margin; i += step) {
+      const clearance = -outline[j * width + i];
+      if (clearance <= 0) continue;
+      const x = i + 0.5 - width / 2;
+      const y = j + 0.5 - height / 2;
+      const score = Math.min(clearance, target) - ((0.004 * (x * x + y * y)) / unit + 0.018 * y);
+      if (score > best) {
+        best = score;
+        mount = { x, y, clearance };
+      }
+    }
+  }
+  return mount;
+}
+
+export function pinRadius(mount: ReturnType<typeof pinMount>, unit: number, border: number) {
+  return Math.min(14 * unit, (mount.clearance + border) * 0.82);
+}
+
 export function bakeBadge(logo: ReturnType<typeof prepareLogo>, material: BadgeMaterial) {
   const { width: w, height: h, unit, margin, colors, outline, wires } = logo;
   const metal = metals[material.finish];
@@ -508,22 +535,35 @@ export function bakeBadge(logo: ReturnType<typeof prepareLogo>, material: BadgeM
       const bevel = clamp(1 - Math.abs(dist - lip * 0.68) / (lip * 0.55));
       const spec = gloss * bevel ** 2 * (18 + 148 * clamp(light) ** 3);
       const shade = 1 - 0.48 * clamp(1 - dist / lip) ** 2 + light * 0.09 * bevel - 0.045 * v;
+      // The reverse is a continuous sheet. Only its perimeter follows
+      // the silhouette normal. Front color dividers must not emboss it.
+      const reverse =
+        d > 0
+          ? 60 + env * 79 + light * 30
+          : 188 + 34 * Math.sin(strip * 4.6) + 36 * clamp(1 - Math.abs(strip - 0.42) * 4) + noise;
       const mix = colors[i * 4 + 3] / 255;
       for (let c = 0; c < 3; c++) {
         const pigment = base[c] * (1 - mix) + colors[i * 4 + c] * mix;
         const enamel = pigment * shade + spec + shine + noise;
         const polished = brightness * metal[c] + Math.max(0, brightness - 223) * 0.72;
         front.data[p + c] = enamel * (1 - reflect) + polished * reflect;
-        side.data[p + c] = (60 + env * 79 + light * 30) * metal[c];
+        side.data[p + c] = reverse * metal[c];
       }
       front.data[p + 3] = side.data[p + 3] = alpha * 255;
     }
   face.putImageData(front, 0, 0);
   edge.putImageData(side, 0, 0);
-  return { face: face.canvas, edge: edge.canvas, unit, diameter: 2 * (logo.radius + pad + rim) };
+  return {
+    face: face.canvas,
+    edge: edge.canvas,
+    unit,
+    mount: pinMount(logo),
+    diameter: 2 * (logo.radius + pad + rim),
+  };
 }
 
 export type BadgeSurfaces = {
+  mount: ReturnType<typeof pinMount>;
   diameter: number;
   face: HTMLCanvasElement | OffscreenCanvas | ImageBitmap;
   edge: HTMLCanvasElement | OffscreenCanvas | ImageBitmap;

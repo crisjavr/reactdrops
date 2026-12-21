@@ -1,5 +1,12 @@
 import type { EnamelBadgeSettings } from './enamel-badge';
-import { clamp, dividerRadius, metals, type PreparedLogo } from './enamel-material';
+import {
+  clamp,
+  dividerRadius,
+  metals,
+  pinMount,
+  pinRadius,
+  type PreparedLogo,
+} from './enamel-material';
 
 // Both rendering paths use the same upright camera and projection. Keep
 // the frame fixed during a turn so the visible thickness changes naturally.
@@ -121,6 +128,8 @@ uniform vec2 tileCenter, size;
 uniform vec3 alloy, base;
 uniform float pixel, unit, rim, pad, depth, gloss, divider;
 uniform bool settle;
+// Projected center and radius of the clutch, in artwork pixels.
+uniform vec3 clutch;
 out vec4 outColor;
 
 float sat(float x){return clamp(x,0.,1.);}
@@ -281,13 +290,11 @@ vec4 shade(vec2 screen,vec3 start,float span,vec2 field){
   return vec4(clamp(color,0.,1.)*coverage,coverage);
 }
 
-void main(){
-  vec2 screen=(gl_FragCoord.xy-tileCenter)*vec2(pixel,-pixel);
+vec4 badge(vec2 screen){
   // Shade broad enamel once in motion. Keep subpixel coverage for
   // raised dividers, the silhouette and the reflective outer bevel.
   if(any(greaterThan(abs(screen),extent+2.*pixel))){
-    outColor=vec4(0.);
-    return;
+    return vec4(0.);
   }
   vec3 eye=eyeDirection();
   float span;
@@ -296,8 +303,7 @@ void main(){
   float footprint=pixel/max(.12,abs(eye.z));
   float border=f.x-pad;
   if(span>=0. && border>rim+length(eye.xy)*span+2.*footprint){
-    outColor=vec4(0.);
-    return;
+    return vec4(0.);
   }
   bool bevel=border > -divider-1.5*footprint && border < rim+1.5*footprint;
   bool detail=border > -1.5*unit || (eye.z>=0. && divider>0. && f.y < divider+1.5*unit);
@@ -314,7 +320,115 @@ void main(){
     }
     sum+=shade(point,start,span,f);
   }
-  outColor=sum/float(samples);
+  return sum/float(samples);
+}
+
+// The clutch has its own small coordinate system, with z measured away
+// from the back plate. Fold x to form the two opposing spring tabs.
+float roundedSection(vec2 q,float r){
+  return length(max(q,0.))+min(max(q.x,q.y),0.)-r;
+}
+// One radius is 5.5 mm. The rolled flange and bridge span 7 mm in
+// height, plus the short standoff between the badge and the clutch.
+float hardware(vec3 p){
+  vec2 q=abs(p.xy);
+  float r=length(q);
+  float foot=roundedSection(vec2(r-.31,abs(p.z-.045)-.018),.032);
+  float post=roundedSection(vec2(r-.067,abs(p.z-.35)-.27),.022);
+  float base=roundedSection(vec2(r-.91,abs(p.z-.268)-.016),.03);
+  float lip=length(vec2(r-.944,p.z-.293))-.056;
+  float body=min(min(foot,post),min(base,lip));
+
+  // Two pairs of square impressions on each side of the stamped disc.
+  vec2 stamp=vec2(abs(dot(q,vec2(.8,-.6))-.055)-.165,dot(q,vec2(.6,.8))-.657);
+  float facet=max(abs(stamp.x),abs(stamp.y));
+  body=min(body,(abs(p.z-.287)+.69*facet-.111)*.81);
+
+  // Cut two windows in a domed shell. The rolled edges merge into a
+  // narrow bridge over the post and flare out at the circular flange.
+  float crown=length(vec2(r,(p.z-.302)*.785))-.896;
+  float window=roundedSection(vec2(.352-q.x,q.y-.385+.09*q.x*q.x),.281);
+  float bridge=roundedSection(vec2(abs(crown)-.012,-window),.032);
+  body=min(body,max(bridge,.304-p.z));
+
+  // Two leaves bend out from a common pierced seat. A small embossed
+  // rib follows the bend of each spring below its rounded thumb pad.
+  float seat=roundedSection(vec2(r-.188,abs(p.z-.395)-.054),.036);
+  float collar=length(vec2(r-.125,p.z-.5))-.037;
+  float u=q.x-.14;
+  float rise=.423+u*(.42+u*(3.55-3.69*u))+.63*q.y*q.y;
+  float taper=.098*(1.-smoothstep(.19,.53,q.x));
+  float pad=roundedSection(vec2(abs(q.x-.392)-.113,q.y-.17+taper),.154);
+  float rib=roundedSection(vec2(abs(q.x-.423)-.067,q.y-.008),.045);
+  float emboss=.047*(1.-smoothstep(-.029,.029,rib));
+  float leaf=roundedSection(vec2(abs(p.z-rise-emboss)*.51-.009,pad),.018);
+  return min(body,min(leaf,min(collar,seat)));
+}
+vec4 hitPin(vec2 offset,vec3 ray){
+  // Start at the enclosing sphere. The whole operation is restricted
+  // to the projected hardware, even with the badge exactly edge-on.
+  float r2=dot(offset,offset);
+  if(r2>1.3456) return vec4(0.);
+  float halfSpan=sqrt(1.3456-r2);
+  vec3 p=transpose(rotation)*vec3(offset,0.);
+  p.z=.8-p.z;
+  p+=ray*halfSpan;
+  float travel=0.;
+  float eps=clamp(pixel/clutch.z*.085,.0007,.009);
+  for(int i=0;i<60;i++){
+    float dist=hardware(p);
+    if(dist<eps) {
+      vec2 e=vec2(.004,0.);
+      vec3 n=normalize(vec3(
+        hardware(p+e.xyy)-hardware(p-e.xyy),
+        hardware(p+e.yxy)-hardware(p-e.yxy),
+        hardware(p+e.yyx)-hardware(p-e.yyx)));
+      vec3 N=rotation*vec3(n.xy,-n.z);
+      vec3 view=normalize(vec3(-(clutch.xy+offset*clutch.z)/(unit*355.),1.));
+      float grain=random(floor(p.xy*clutch.z))-.5;
+      vec3 metal=plate(N,view,grain,.19);
+      float ao=sat(hardware(p+.16*n)/.16);
+      float cavity=sat(hardware(p+.37*n)/.37);
+      metal*=mix(.53,1.,ao)*mix(.73,1.,cavity);
+      metal+=alloy*(.16+.11*sat(-N.y));
+      return vec4(metal,1.);
+    }
+    travel+=dist*.84;
+    if(travel>halfSpan*2.) break;
+    p-=ray*(dist*.84);
+  }
+  return vec4(0.);
+}
+void main(){
+  vec2 screen=(gl_FragCoord.xy-tileCenter)*vec2(pixel,-pixel);
+  vec4 body=badge(screen);
+  vec3 eye=eyeDirection();
+  vec2 delta=screen-clutch.xy;
+  if(clutch.z<=0. || (eye.z>=0. && body.a>=1.)){
+    outColor=body;
+    return;
+  }
+  if(eye.z<0. && body.a>0.){
+    // Contact occlusion belongs to the plate only, never to the background.
+    vec2 contact=delta/clutch.z-.8*rotation[2].xy;
+    float r2=dot(contact,contact);
+    body.rgb*=1.-.33*exp(-1.65*r2)-.28*exp(-6.*r2);
+  }
+  float bound=clutch.z*1.16+pixel;
+  if(dot(delta,delta)>bound*bound){
+    outColor=body;
+    return;
+  }
+  vec4 pin=vec4(0.);
+  int taps=settle ? 4 : 2;
+  for(int i=0;i<taps;i++){
+    vec2 tap=fract((float(i)+.5)*vec2(1.,3.)/float(taps))-.5;
+    pin+=hitPin((delta+tap*pixel)/clutch.z,vec3(eye.xy,-eye.z));
+  }
+  pin/=float(taps);
+  // The rear plane separates the two solids, so their depth order
+  // depends only on the camera direction, even through transparent holes.
+  outColor=eye.z<0. ? pin+body*(1.-pin.a) : body+pin*(1.-body.a);
 }`;
 
 function compileProgram(gl: WebGL2RenderingContext, fragment: string) {
@@ -495,6 +609,7 @@ export function uploadBadge(logo: PreparedLogo) {
   if (!studio) return;
   const { gl, target, uniform } = studio;
   const { width, height, unit, margin, radius } = logo;
+  const mount = pinMount(logo);
   const divider = logo.wires ? dividerRadius(unit) : 0;
   const { textures, bytes } = uploadTextures(gl, logo);
 
@@ -528,6 +643,14 @@ export function uploadBadge(logo: PreparedLogo) {
       -sp,
       cy * cp,
     ]);
+    const radius3d = s.mode === '3d' && s.pinBack ? pinRadius(mount, unit, pad + rim) : 0;
+    const z = depth / 2 + 0.8 * radius3d;
+    gl.uniform3f(
+      uniform('clutch'),
+      a * mount.x + c * mount.y - sy * cp * z,
+      b * mount.x + d * mount.y + sp * z,
+      radius3d,
+    );
     gl.uniform2f(uniform('extent'), projectedW * 0.5, projectedH * 0.5);
     gl.uniform2f(uniform('tileCenter'), x + canvas.width / 2, bottom + canvas.height / 2);
     gl.uniform2f(uniform('size'), width, height);

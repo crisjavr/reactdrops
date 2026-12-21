@@ -630,61 +630,7 @@ it('continues a touch turn through the back and stops on lost capture', async ()
   }
 });
 
-it('straightens a YouTube pin while turning and tilting it in a single corner drag', async () => {
-  const changed = vi.fn();
-  const ready = vi.fn();
-  const { getByRole } = render(
-    <EnamelBadge
-      logo={badgeExamples.youtube}
-      alt="YouTube"
-      rotation={14}
-      onViewChange={changed}
-      onReady={ready}
-      style={{ width: 180, aspectRatio: '1' }}
-    />,
-  );
-  const canvas = getByRole('img') as HTMLCanvasElement;
-  await waitFor(() => expect(ready).toHaveBeenCalledOnce());
-  const capture = vi.spyOn(canvas, 'setPointerCapture').mockImplementation(() => {});
-  const box = canvas.getBoundingClientRect();
-  const corner = (degrees: number) => {
-    const angle = (degrees * Math.PI) / 180;
-    return {
-      pointerId: 1,
-      isPrimary: true,
-      button: 0,
-      clientX: box.left + box.width * (0.5 + 0.4 * Math.cos(angle)),
-      clientY: box.top + box.height * (0.5 + 0.4 * Math.sin(angle)),
-    };
-  };
-  try {
-    const before = canvas.toDataURL();
-    fireEvent.pointerDown(canvas, corner(-22));
-    fireEvent.pointerMove(canvas, corner(-34));
-    fireEvent.pointerUp(canvas, corner(-34));
-    await frame();
-    const { yaw, tilt } = enamelBadgeDefaults;
-    expect(changed).toHaveBeenCalledOnce();
-    const first = changed.mock.calls[0][0];
-    expect(first.rotation).toBe(0);
-    expect(first.yaw).toBeLessThan(yaw - 1);
-    expect(first.tilt).toBeGreaterThan(tilt + 1);
-    const straight = ready.mock.calls[0][1](canvas.width).toDataURL();
-    expect(straight !== before).toBe(true);
-    await waitFor(() => expect(canvas.toDataURL() === straight).toBe(true));
-    fireEvent.pointerDown(canvas, corner(170));
-    for (let a = 172; a <= 190; a += 2) fireEvent.pointerMove(canvas, corner(a));
-    fireEvent.pointerUp(canvas, corner(190));
-    const last = changed.mock.lastCall![0];
-    expect(last.rotation).toBeCloseTo(20);
-    expect(last.tilt).toBeGreaterThan(first.tilt);
-    expect(changed).toHaveBeenCalledTimes(2);
-  } finally {
-    capture.mockRestore();
-  }
-});
-
-it('blends a center drag into a spin and back without releasing touch', async () => {
+it('keeps a curved touch drag in 3D without rolling the pin, even across corners', async () => {
   const changed = vi.fn();
   const { getByRole } = render(
     <EnamelBadge
@@ -692,6 +638,7 @@ it('blends a center drag into a spin and back without releasing touch', async ()
       alt="Figma"
       yaw={-40}
       tilt={0}
+      rotation={12}
       onViewChange={changed}
     />,
   );
@@ -708,21 +655,92 @@ it('blends a center drag into a spin and back without releasing touch', async ()
     clientY: box.top + box.height / 2 + box.width * y,
   });
   try {
-    fireEvent.pointerDown(canvas, at(0, 0));
-    fireEvent.pointerMove(canvas, at(0.38, 0));
-    fireEvent.pointerMove(canvas, at(0.38, 0.1));
-    fireEvent.pointerMove(canvas, at(0, 0));
-    expect(changed).not.toHaveBeenCalled();
-    fireEvent.pointerUp(canvas, at(0, 0));
-    expect(changed).toHaveBeenCalledOnce();
-    const { rotation, yaw, tilt } = changed.mock.calls[0][0];
-    expect(rotation).toBeGreaterThan(10);
-    expect(rotation).toBeLessThan(20);
-    expect(tilt).toBeGreaterThan(10);
-    expect(yaw).toBeGreaterThan(-40);
+    for (const x of [0, 0.38]) {
+      fireEvent.pointerDown(canvas, at(x, 0));
+      fireEvent.pointerMove(canvas, at(0.4, 0.2));
+      fireEvent.pointerMove(canvas, { ...at(x - 0.25, -0.125), shiftKey: true });
+      fireEvent.pointerUp(canvas, at(x - 0.25, -0.125));
+    }
+    expect(changed.mock.calls.map(([view]) => view)).toEqual([
+      { rotation: 12, yaw: -100, tilt: 30 },
+      { rotation: 12, yaw: -160, tilt: 60 },
+    ]);
   } finally {
     capture.mockRestore();
   }
+});
+
+it.each(['spin', 'shift'] as const)(
+  'straightens the pin via %s without changing its 3D view',
+  async (gesture) => {
+    const changed = vi.fn();
+    const { getByRole } = render(
+      <EnamelBadge
+        logo={badgeExamples.youtube}
+        alt="YouTube"
+        rotation={14}
+        dragMode={gesture === 'spin' ? 'spin' : 'orbit'}
+        onViewChange={changed}
+        style={{ width: 180 }}
+      />,
+    );
+    const canvas = getByRole('img') as HTMLCanvasElement;
+    await waitFor(() => expect(canvas.style.touchAction).toBe('none'));
+    const capture = vi.spyOn(canvas, 'setPointerCapture').mockImplementation(() => {});
+    const box = canvas.getBoundingClientRect();
+    const at = (degrees: number, radius = 70) => ({
+      pointerId: 1,
+      isPrimary: true,
+      button: 0,
+      pointerType: gesture === 'spin' ? 'touch' : 'mouse',
+      clientX: box.left + box.width / 2 + radius * Math.cos((degrees * Math.PI) / 180),
+      clientY: box.top + box.height / 2 + radius * Math.sin((degrees * Math.PI) / 180),
+    });
+    const down = (degrees: number) =>
+      fireEvent.pointerDown(canvas, { ...at(degrees), shiftKey: gesture === 'shift' });
+    try {
+      const { yaw, tilt } = enamelBadgeDefaults;
+      down(0);
+      fireEvent.pointerMove(canvas, at(-13));
+      fireEvent.pointerUp(canvas, at(-13));
+      expect(changed).toHaveBeenLastCalledWith({ yaw, tilt, rotation: 0 });
+
+      // Clockwise over the angle seam, then counter-clockwise.
+      down(170);
+      for (const angle of [179, -179, -150, -100]) fireEvent.pointerMove(canvas, at(angle));
+      fireEvent.pointerUp(canvas, at(-100));
+      expect(changed.mock.lastCall![0].rotation).toBeCloseTo(90);
+      down(90);
+      fireEvent.pointerMove(canvas, at(0));
+      fireEvent.pointerUp(canvas, at(0));
+      expect(changed).toHaveBeenLastCalledWith({ yaw, tilt, rotation: 0 });
+
+      // A radial drag through the middle must not flip the artwork.
+      down(0);
+      fireEvent.pointerMove(canvas, at(0, 35));
+      fireEvent.pointerMove(canvas, at(180, 35));
+      fireEvent.pointerMove(canvas, at(0, 0));
+      fireEvent.pointerMove(canvas, at(90));
+      fireEvent.pointerUp(canvas, at(90));
+      expect(changed).toHaveBeenCalledTimes(3);
+      down(0);
+      for (const angle of [90, 180, 270, 360, 405]) fireEvent.pointerMove(canvas, at(angle));
+      fireEvent.pointerUp(canvas, at(405));
+      expect(changed.mock.lastCall![0].rotation).toBeCloseTo(45);
+      down(45);
+      for (const angle of [-45, -135, -225, -315, -360]) fireEvent.pointerMove(canvas, at(angle));
+      fireEvent.pointerUp(canvas, at(-360));
+      expect(changed).toHaveBeenLastCalledWith({ yaw, tilt, rotation: 0 });
+    } finally {
+      capture.mockRestore();
+    }
+  },
+);
+
+it('defaults to 3D orbit and offers only orbit and spin', () => {
+  expect(enamelBadgeDefaults.mode).toBe('3d');
+  expect(enamelBadgeDefaults.dragMode).toBe('orbit');
+  expect(metadata.controls.find((c) => c.name === 'dragMode')?.options).toEqual(['orbit', 'spin']);
 });
 
 it('keeps the entire moving surface at full resolution even after a slow draw', async () => {
@@ -845,4 +863,59 @@ it('does not retain a texture pair exceeding the idle memory budget', async () =
   } finally {
     release.mockRestore();
   }
+});
+
+it('attaches the clutch to solid metal and leaves cutouts clear', async () => {
+  const { pinMount, pinRadius } =
+    await import('../packages/components/src/enamel-badge/enamel-material');
+  const image = new Image();
+  image.src = logo;
+  await image.decode();
+  const ring = prepareLogo(readLogo(image, 384), 'auto');
+  const mount = pinMount(ring);
+  expect(mount.y).toBeLessThan(0);
+  expect(mount.clearance).toBeGreaterThan(5 * ring.unit);
+  expect(pinRadius(mount, ring.unit, 0)).toBeLessThan(mount.clearance);
+});
+
+it('removes and restores the clutch at the same pose, including in captures', async () => {
+  const ready = vi.fn();
+  const badge = (pinBack: boolean, yaw: number, mode: '2d' | '3d' = '3d') => (
+    <EnamelBadge
+      logo={badgeExamples.youtube}
+      pinBack={pinBack}
+      yaw={yaw}
+      tilt={0}
+      mode={mode}
+      style={{ width: 200 }}
+      onReady={ready}
+    />
+  );
+  const { rerender } = render(badge(true, 180));
+  await waitFor(() => expect(ready).toHaveBeenCalledOnce());
+  const [canvas, capture] = ready.mock.calls[0] as [
+    HTMLCanvasElement,
+    (size: number) => HTMLCanvasElement,
+  ];
+  const rear = canvas.toDataURL();
+  const png = capture(320).toDataURL();
+  rerender(badge(false, 180));
+  await waitFor(() => expect(canvas.toDataURL() === rear).toBe(false));
+  expect(capture(320).toDataURL() === png).toBe(false);
+  rerender(badge(true, 180));
+  await waitFor(() => expect(canvas.toDataURL() === rear).toBe(true));
+  expect(capture(320).toDataURL() === png).toBe(true);
+  for (const [yaw, mode] of [
+    [90, '3d'],
+    [0, '3d'],
+    [180, '2d'],
+  ] as const) {
+    rerender(badge(true, yaw, mode));
+    await frame();
+    const withPin = capture(320).toDataURL();
+    rerender(badge(false, yaw, mode));
+    await frame();
+    expect(capture(320).toDataURL() === withPin).toBe(yaw !== 90);
+  }
+  expect(ready).toHaveBeenCalledOnce();
 });
