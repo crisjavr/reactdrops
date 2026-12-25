@@ -37,68 +37,86 @@ function hash(x: number, y: number, seed: number) {
   return (h >>> 0) / 4294967295;
 }
 
-/** Value noise on a lattice that repeats every `period` cells in x. */
-function periodicNoise(x: number, y: number, period: number, seed: number) {
-  const x0 = Math.floor(x),
-    y0 = Math.floor(y),
-    fx = x - x0,
-    fy = y - y0;
-  const sx = fx * fx * fx * (fx * (fx * 6 - 15) + 10),
-    sy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
-  const wrap = (value: number) => ((value % period) + period) % period;
-  const a = hash(wrap(x0), y0, seed),
-    b = hash(wrap(x0 + 1), y0, seed),
-    c = hash(wrap(x0), y0 + 1, seed),
-    d = hash(wrap(x0 + 1), y0 + 1, seed);
-  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
-}
+const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 
-/** Fractal noise over the field, seamless across the horizontal edge. */
+/**
+ * Fractal value noise on lattices that repeat every `period` cells in x, so the
+ * field is seamless across the horizontal edge.
+ */
 function fractal(size: number, basePeriod: number, octaves: number, seed: number) {
-  const values = new Float32Array(size * size);
-  for (let y = 0; y < size; y++)
+  const values = new Float64Array(size * size);
+  let amplitude = 1,
+    norm = 0;
+  for (let octave = 0; octave < octaves; octave++) {
+    const period = basePeriod << octave,
+      // Latitude uses half as many cells: the field is twice as wide as tall.
+      rows = Math.ceil(period / 2) + 1;
+    // Interpolate the few lattice rows across the width once; every texel then
+    // only blends the two rows around it.
+    const lattice = new Float64Array(rows * size);
     for (let x = 0; x < size; x++) {
-      let sum = 0,
-        amplitude = 1,
-        norm = 0;
-      for (let octave = 0; octave < octaves; octave++) {
-        const period = basePeriod << octave;
-        // Latitude uses half as many cells: the field is twice as wide as tall.
-        sum +=
-          amplitude *
-          periodicNoise((x / size) * period, (y / size) * (period / 2), period, seed + octave * 97);
-        norm += amplitude;
-        amplitude *= 0.5;
+      const position = (x / size) * period,
+        left = Math.floor(position),
+        right = (left + 1) % period,
+        weight = fade(position - left);
+      for (let row = 0; row < rows; row++) {
+        const a = hash(left, row, seed + octave * 97),
+          b = hash(right, row, seed + octave * 97);
+        lattice[row * size + x] = amplitude * (a + (b - a) * weight);
       }
-      values[y * size + x] = sum / norm;
     }
-  return values;
+    for (let y = 0; y < size; y++) {
+      const position = (y / size) * (period / 2),
+        row = Math.floor(position),
+        weight = fade(position - row),
+        offset = y * size,
+        above = row * size,
+        below = above + size;
+      for (let x = 0; x < size; x++) {
+        const value = lattice[above + x];
+        values[offset + x] += value + (lattice[below + x] - value) * weight;
+      }
+    }
+    norm += amplitude;
+    amplitude *= 0.5;
+  }
+  for (let i = 0; i < values.length; i++) values[i] /= norm;
+  return new Float32Array(values);
 }
 
-/** Maps values by rank onto a piecewise-linear quantile table. */
+/** Maps non-negative values by rank onto a piecewise-linear quantile table. */
 function matchQuantiles(values: Float32Array, quantiles: readonly (readonly [number, number])[]) {
-  const order = Array.from(values.keys()).sort((a, b) => values[a] - values[b]);
-  const mapped = new Float32Array(values.length);
-  order.forEach((index, rank) => {
-    const share = rank / (values.length - 1);
-    let k = 1;
-    while (k < quantiles.length - 1 && quantiles[k][0] < share) k++;
+  const count = values.length;
+  // Non-negative floats sort like their bit patterns. Packing each one with its
+  // index gives a stable numeric sort without a comparator.
+  const bits = new Uint32Array(values.buffer);
+  const order = new Float64Array(count);
+  for (let i = 0; i < count; i++) order[i] = bits[i] * count + i;
+  order.sort();
+  const mapped = new Float32Array(count);
+  let rank = 0;
+  for (let k = 1; k < quantiles.length; k++) {
     const [s0, v0] = quantiles[k - 1],
       [s1, v1] = quantiles[k];
-    mapped[index] = v0 + ((share - s0) / Math.max(1e-6, s1 - s0)) * (v1 - v0);
-  });
+    for (; rank < count && rank / (count - 1) <= s1; rank++)
+      mapped[order[rank] % count] =
+        v0 + ((rank / (count - 1) - s0) / Math.max(1e-6, s1 - s0)) * (v1 - v0);
+  }
   return mapped;
 }
 
-/** Rescales values to a given mean and deviation. */
+/** Rescales values in place to a given mean and deviation. */
 function normalize(values: Float32Array, mean: number, deviation: number) {
+  const count = values.length;
   let total = 0;
-  for (const value of values) total += value;
-  const currentMean = total / values.length;
+  for (let i = 0; i < count; i++) total += values[i];
+  const currentMean = total / count;
   let variance = 0;
-  for (const value of values) variance += (value - currentMean) ** 2;
-  const currentDeviation = Math.sqrt(variance / values.length) || 1;
-  return values.map((value) => mean + ((value - currentMean) / currentDeviation) * deviation);
+  for (let i = 0; i < count; i++) variance += (values[i] - currentMean) ** 2;
+  const currentDeviation = Math.sqrt(variance / count) || 1;
+  for (let i = 0; i < count; i++)
+    values[i] = mean + ((values[i] - currentMean) / currentDeviation) * deviation;
+  return values;
 }
 
 function hsvToRgb(h: number, s: number, v: number) {

@@ -197,16 +197,31 @@ export function coverageFromPixels({ data, width, height }: LogoPixels): LogoCov
   const boxHeight = y1 - y0 + 1;
   const cropped = new Float32Array(boxWidth * boxHeight);
   const light = new Float32Array(boxWidth * boxHeight);
+  // Whiteness is the darkest channel: white has all three high, a saturated
+  // yellow does not. Measured against the main color's own darkest channel.
+  const darkest = new Uint8Array(boxWidth * boxHeight);
   // The main color is the most common lightness among the solid ink.
+  // Neighboring pixels mostly share one color, so its lightness is kept.
   const histogram = new Float64Array(64);
+  let color = -1,
+    colorLight = 0;
   for (let y = 0; y < boxHeight; y++)
     for (let x = 0; x < boxWidth; x++) {
       const i = y * boxWidth + x;
       const source = (y + y0) * width + x + x0;
-      const o = source * 4;
+      const r = data[source * 4],
+        g = data[source * 4 + 1],
+        b = data[source * 4 + 2];
       cropped[i] = coverage[source];
-      light[i] = lightness(data[o], data[o + 1], data[o + 2]);
-      if (cropped[i] >= 0.9) histogram[Math.min(63, Math.floor(light[i] * 64))]++;
+      darkest[i] = Math.min(r, g, b);
+      if (cropped[i] < 0.9) continue;
+      const next = (r << 16) | (g << 8) | b;
+      if (next !== color) {
+        color = next;
+        colorLight = lightness(r, g, b);
+      }
+      light[i] = colorLight;
+      histogram[Math.min(63, Math.floor(light[i] * 64))]++;
     }
   let mode = 0;
   for (let b = 1; b < 64; b++) if (histogram[b] > histogram[mode]) mode = b;
@@ -217,29 +232,23 @@ export function coverageFromPixels({ data, width, height }: LogoPixels): LogoCov
     weighted += histogram[b] * ((b + 0.5) / 64);
   }
   const main = total ? weighted / total : 0.5;
-  // Whiteness is the darkest channel: white has all three high, a saturated
-  // yellow does not. Measured against the main color's own darkest channel.
-  const lowest = (source: number) =>
-    Math.min(data[source * 4], data[source * 4 + 1], data[source * 4 + 2]) / 255;
   let mainLowest = 0,
     mainCount = 0;
-  for (let y = 0; y < boxHeight; y++)
-    for (let x = 0; x < boxWidth; x++) {
-      const i = y * boxWidth + x;
-      if (cropped[i] < 0.9 || Math.abs(light[i] - main) > 1.5 / 64) continue;
-      mainLowest += lowest((y + y0) * width + x + x0);
-      mainCount++;
-    }
+  for (let i = 0; i < darkest.length; i++) {
+    if (cropped[i] < 0.9 || Math.abs(light[i] - main) > 1.5 / 64) continue;
+    mainLowest += darkest[i] / 255;
+    mainCount++;
+  }
   mainLowest = mainCount ? mainLowest / mainCount : 0;
   const white = new Uint8Array(boxWidth * boxHeight);
   // A white logo has nothing whiter to cut away.
-  if (mainLowest < 0.8)
-    for (let y = 0; y < boxHeight; y++)
-      for (let x = 0; x < boxWidth; x++) {
-        const i = y * boxWidth + x;
-        const w = (lowest((y + y0) * width + x + x0) - mainLowest) / (1 - mainLowest);
-        white[i] = Math.round(Math.min(1, Math.max(0, w)) * 255);
-      }
+  if (mainLowest < 0.8) {
+    const whiteness = new Uint8Array(256).map((_, level) => {
+      const w = (level / 255 - mainLowest) / (1 - mainLowest);
+      return Math.round(Math.min(1, Math.max(0, w)) * 255);
+    });
+    for (let i = 0; i < white.length; i++) white[i] = whiteness[darkest[i]];
+  }
   // Only solid ink has a color to read. A disc reaches past the logo's outline
   // (the rest of its ellipse), where a transparent image holds no color at
   // all and an opaque one its background; and the outermost pixels of the ink
@@ -248,23 +257,46 @@ export function coverageFromPixels({ data, width, height }: LogoPixels): LogoCov
   // everything past it continues the density of the ink nearest to it.
   const n = boxWidth * boxHeight;
   const blank = new Uint8Array(n);
-  for (let i = 0; i < n; i++) blank[i] = cropped[i] < 0.9 || white[i] >= 128 ? 1 : 0;
+  const own = new Float32Array(n);
+  let least = Infinity,
+    most = -Infinity;
+  let inkLight = -1,
+    density = 0;
+  for (let i = 0; i < n; i++) {
+    blank[i] = cropped[i] < 0.9 || white[i] >= 128 ? 1 : 0;
+    if (blank[i]) continue;
+    if (light[i] !== inkLight) {
+      inkLight = light[i];
+      density = toneOf(inkLight, main) * TONE_UNIT;
+      least = Math.min(least, density);
+      most = Math.max(most, density);
+    }
+    own[i] = density;
+  }
+  // Everything below averages these densities, so a logo of one color (or of
+  // shades that round to the same level) has that level everywhere.
+  if (Math.round(least - 0.01) === Math.round(most + 0.01))
+    return {
+      data: cropped,
+      width: boxWidth,
+      height: boxHeight,
+      tone: new Uint8Array(n).fill(Math.round(least)),
+      white,
+    };
   const toBlank = distanceSquared(blank, boxWidth, boxHeight);
   // The ink's density averaged over a few pixels, counting the pixels deep
   // in the ink far more than those at its edge. A stroke too thin to have an
   // interior still averages its own pixels.
-  const own = new Float32Array(n);
   const weight = new Float32Array(n);
   const inkSum = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     if (blank[i]) continue;
-    own[i] = toneOf(light[i], main) * TONE_UNIT;
     const depth = Math.min(1, Math.max(0.01, (Math.sqrt(toBlank[i]) - 2) / 5));
     weight[i] = depth * depth;
     inkSum[i] = weight[i] * own[i];
   }
-  const nearWeight = blurField(weight, boxWidth, boxHeight, 2);
-  const nearSum = blurField(inkSum, boxWidth, boxHeight, 2);
+  const nearWeight = blurField(weight, boxWidth, boxHeight, [2, 2, 2]);
+  const nearSum = blurField(inkSum, boxWidth, boxHeight, [2, 2, 2]);
   const value = new Float32Array(n).fill(TONE_UNIT);
   const nearest = nearestKnown(blank, boxWidth, boxHeight);
   for (let i = 0; i < n; i++) {
@@ -276,7 +308,7 @@ export function coverageFromPixels({ data, width, height }: LogoPixels): LogoCov
       : interior + (own[i] - interior) * smooth(2, 5, Math.sqrt(toBlank[i]));
   }
   // Past the ink, the seams between the regions of two strokes fade.
-  const soft = blurField(value, boxWidth, boxHeight, 2);
+  const soft = blurField(value, boxWidth, boxHeight, [2, 2, 2]);
   const tone = new Uint8Array(n);
   for (let i = 0; i < n; i++) tone[i] = Math.round(blank[i] ? soft[i] : value[i]);
   return { data: cropped, width: boxWidth, height: boxHeight, tone, white };
@@ -296,30 +328,30 @@ function nearestKnown(blank: Uint8Array, width: number, height: number) {
       distance[i] = 0;
     }
   const sweep = (from: number, to: number, step: number) => {
+    const start = step > 0 ? 0 : width - 1;
+    const end = width - 1 - start;
+    // The four neighbours this sweep has already passed.
+    const passed = [-step, -step * width - step, -step * width, -step * width + step];
     for (let y = from; y !== to; y += step)
-      for (let x = step > 0 ? 0 : width - 1; x >= 0 && x < width; x += step) {
+      for (let x = start; x >= 0 && x < width; x += step) {
         const i = y * width + x;
         if (!blank[i]) continue;
-        // The four neighbours this sweep has already passed.
-        for (const [dx, dy] of [
-          [-step, 0],
-          [-step, -step],
-          [0, -step],
-          [step, -step],
-        ]) {
-          const nx = x + dx,
-            ny = y + dy;
-          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-          const s = source[ny * width + nx];
-          if (s < 0) continue;
+        let best = source[i];
+        let bestDistance = distance[i];
+        for (let k = x === start ? 2 : 0; k < 4; k++) {
+          if ((k > 0 && y === from) || (k === 3 && x === end)) break;
+          const s = source[i + passed[k]];
+          if (s < 0 || s === best) continue;
           const sx = s % width;
           const sy = (s - sx) / width;
           const d = (x - sx) * (x - sx) + (y - sy) * (y - sy);
-          if (d < distance[i]) {
-            distance[i] = d;
-            source[i] = s;
+          if (d < bestDistance) {
+            bestDistance = d;
+            best = s;
           }
         }
+        source[i] = best;
+        distance[i] = bestDistance;
       }
   };
   sweep(0, height, 1);
@@ -327,23 +359,36 @@ function nearestKnown(blank: Uint8Array, width: number, height: number) {
   return source;
 }
 
-/** Three box blurs of the given radius (close to a Gaussian), edges repeated. */
-function blurField(field: Float32Array, width: number, height: number, radius: number) {
-  const window = 2 * radius + 1;
+/** Copies a row of a field, repeating its first and last values past its ends. */
+function padRow(
+  field: Float32Array,
+  row: number,
+  width: number,
+  margin: number,
+  line: Float32Array,
+) {
+  line.fill(field[row], 0, margin);
+  line.set(field.subarray(row, row + width), margin);
+  line.fill(field[row + width - 1], margin + width);
+}
+
+/** Box blurs of the given radii, edges repeated: three come close to a Gaussian. */
+function blurField(field: Float32Array, width: number, height: number, radii: number[]) {
   let source = field;
   const across = new Float32Array(field.length);
   const out = new Float32Array(field.length);
   const sums = new Float64Array(width);
-  for (let pass = 0; pass < 3; pass++) {
+  for (const radius of radii) {
+    const window = 2 * radius + 1;
+    const line = new Float32Array(width + window);
     for (let y = 0; y < height; y++) {
       const row = y * width;
+      padRow(source, row, width, radius, line);
       let sum = 0;
-      for (let dx = -radius; dx <= radius; dx++)
-        sum += source[row + Math.min(width - 1, Math.max(0, dx))];
+      for (let x = 0; x < window; x++) sum += line[x];
       for (let x = 0; x < width; x++) {
         across[row + x] = sum / window;
-        sum +=
-          source[row + Math.min(width - 1, x + radius + 1)] - source[row + Math.max(0, x - radius)];
+        sum += line[x + window] - line[x];
       }
     }
     sums.fill(0);
@@ -426,39 +471,55 @@ type Field = { width: number; height: number };
 
 /**
  * Connected pieces of a mask (8-neighbour), with antialiased edge pixels
- * given to the piece next to them. Returns per-pixel labels (0 = empty).
+ * given to the piece next to them. Returns per-pixel labels (0 = empty),
+ * numbered in the order the pieces first appear.
  */
 function labelPieces(data: Float32Array, { width, height }: Field) {
   const labels = new Int32Array(width * height);
   const boxes: { top: number; bottom: number; area: number }[] = [{ top: 0, bottom: 0, area: 0 }];
-  const stack = new Int32Array(width * height);
-  for (let start = 0; start < labels.length; start++) {
-    if (labels[start] || data[start] < 0.5) continue;
-    const label = boxes.length;
-    const box = { top: height, bottom: 0, area: 0 };
-    let size = 0;
-    stack[size++] = start;
-    labels[start] = label;
-    while (size) {
-      const i = stack[--size];
-      const x = i % width;
-      const y = (i - x) / width;
-      box.area++;
-      if (y < box.top) box.top = y;
-      if (y > box.bottom) box.bottom = y;
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dx = -1; dx <= 1; dx++) {
-          const nx = x + dx,
-            ny = y + dy;
-          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-          const j = ny * width + nx;
-          if (!labels[j] && data[j] >= 0.5) {
-            labels[j] = label;
-            stack[size++] = j;
-          }
-        }
+  // Runs of solid pixels, each linked to an earlier run of its piece.
+  const from: number[] = [];
+  const to: number[] = [];
+  const link: number[] = [];
+  const first = (run: number) => {
+    while (link[run] !== run) run = link[run] = link[link[run]];
+    return run;
+  };
+  let above = 0;
+  for (let y = 0; y < height; y++) {
+    const rowRuns = from.length;
+    const end = (y + 1) * width;
+    for (let i = y * width; i < end; i++) {
+      if (data[i] < 0.5) continue;
+      const run = from.length;
+      from.push(i);
+      link.push(run);
+      while (i < end && data[i] >= 0.5) i++;
+      to.push(i);
+      // Runs of the row above that overlap this one or meet its corners.
+      while (above < rowRuns && to[above] < from[run] - width) above++;
+      for (let k = above; k < rowRuns && from[k] <= i - width; k++) {
+        const a = first(k);
+        const b = first(run);
+        link[Math.max(a, b)] = Math.min(a, b);
+      }
     }
-    boxes.push(box);
+    above = rowRuns;
+  }
+  const names = new Int32Array(from.length);
+  for (let run = 0; run < from.length; run++) {
+    const piece = first(run);
+    if (piece === run) {
+      names[run] = boxes.length;
+      boxes.push({ top: height, bottom: 0, area: 0 });
+    }
+    const label = (names[run] = names[piece]);
+    labels.fill(label, from[run], to[run]);
+    const box = boxes[label];
+    const y = Math.floor(from[run] / width);
+    box.area += to[run] - from[run];
+    box.top = Math.min(box.top, y);
+    box.bottom = Math.max(box.bottom, y);
   }
   // Two rings of edge pixels inherit their neighbour's label.
   for (let ring = 0; ring < 2; ring++) {
@@ -485,61 +546,53 @@ const MAX_CLOSE = 160;
 /**
  * Exact squared distance to the nearest marked pixel. The binary input
  * needs only two scans to find the nearest mark in each column. The row pass
- * combines those distances with the lower envelope of parabolas.
+ * combines those distances with the lower envelope of parabolas, one gap
+ * between marks at a time: nothing beyond a mark can be nearer than it.
  */
 function distanceSquared(marked: Uint8Array, width: number, height: number) {
   const far = 1e20;
+  // Steps along the column first; the row pass squares them.
   const d = new Float32Array(width * height);
-  const nearest = new Int32Array(width).fill(-1);
+  for (let i = 0; i < d.length; i++) d[i] = marked[i] ? 0 : i < width ? far : d[i - width] + 1;
+  for (let i = d.length - 1 - width; i >= 0; i--) d[i] = Math.min(d[i], d[i + width] + 1);
+  // The parabolas of the envelope: vertex, height there and where each starts.
+  const vertex = new Int32Array(width);
+  const rise = new Float64Array(width);
+  const from = new Float64Array(width + 1);
   for (let y = 0; y < height; y++) {
     const row = y * width;
-    for (let x = 0; x < width; x++) {
-      if (marked[row + x]) nearest[x] = y;
-      const dy = y - nearest[x];
-      d[row + x] = nearest[x] < 0 ? far : dy * dy;
-    }
-  }
-  nearest.fill(height);
-  for (let y = height - 1; y >= 0; y--) {
-    const row = y * width;
-    for (let x = 0; x < width; x++) {
-      if (marked[row + x]) nearest[x] = y;
-      if (nearest[x] === height) continue;
-      const dy = nearest[x] - y;
-      d[row + x] = Math.min(d[row + x], dy * dy);
-    }
-  }
-  const f = new Float64Array(width);
-  const out = new Float64Array(width);
-  const v = new Int32Array(width);
-  const z = new Float64Array(width + 1);
-  const envelope = (length: number) => {
-    let k = 0;
-    v[0] = 0;
-    z[0] = -Infinity;
-    z[1] = Infinity;
-    for (let q = 1; q < length; q++) {
-      let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * (q - v[k]));
-      while (s <= z[k]) {
-        k--;
-        s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * (q - v[k]));
+    for (let start = 0; start < width; start++) {
+      if (marked[row + start]) continue;
+      let end = start;
+      while (end < width && !marked[row + end]) end++;
+      const last = Math.min(width - 1, end);
+      let k = -1;
+      for (let q = Math.max(0, start - 1); q <= last; q++) {
+        const steps = d[row + q];
+        if (steps >= far) continue;
+        const f = steps * steps;
+        let s = -Infinity;
+        while (k >= 0) {
+          const v = vertex[k];
+          s = (f + q * q - (rise[k] + v * v)) / (2 * (q - v));
+          if (s > from[k]) break;
+          k--;
+        }
+        k++;
+        vertex[k] = q;
+        rise[k] = f;
+        from[k] = s;
       }
-      k++;
-      v[k] = q;
-      z[k] = s;
-      z[k + 1] = Infinity;
+      // Without a single mark every distance stays infinite.
+      if (k < 0) return d;
+      from[k + 1] = Infinity;
+      k = 0;
+      for (let q = start; q < end; q++) {
+        while (from[k + 1] < q) k++;
+        d[row + q] = (q - vertex[k]) * (q - vertex[k]) + rise[k];
+      }
+      start = end;
     }
-    k = 0;
-    for (let q = 0; q < length; q++) {
-      while (z[k + 1] < q) k++;
-      out[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
-    }
-  };
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    for (let x = 0; x < width; x++) f[x] = d[row + x];
-    envelope(width);
-    for (let x = 0; x < width; x++) d[row + x] = out[x];
   }
   return d;
 }
@@ -573,27 +626,6 @@ function enclosed(background: (i: number) => boolean, width: number, height: num
     if (i + width < n) visit(i + width);
   }
   return reached;
-}
-
-/** Grows a mask by a few pixels (4-neighbour steps). */
-function dilate(mask: Uint8Array, { width }: Field, steps: number) {
-  let current = mask;
-  for (let step = 0; step < steps; step++) {
-    const next = current.slice();
-    for (let i = 0; i < current.length; i++) {
-      if (current[i]) continue;
-      const x = i % width;
-      if (
-        (x > 0 && current[i - 1]) ||
-        (x < width - 1 && current[i + 1]) ||
-        current[i - width] ||
-        current[i + width]
-      )
-        next[i] = 1;
-    }
-    current = next;
-  }
-  return current;
 }
 
 type CutRow = {
@@ -714,6 +746,22 @@ function cutOccupiedRows(
     : rows;
 }
 
+type Taps = { from: Int32Array; to: Int32Array; weight: Float64Array };
+
+/** Where `count` points fall between the pixels of a line: both neighbors and the second's share. */
+function linearTaps(count: number, length: number, at: (t: number) => number): Taps {
+  const from = new Int32Array(count);
+  const to = new Int32Array(count);
+  const weight = new Float64Array(count);
+  for (let t = 0; t < count; t++) {
+    const f = Math.min(length - 1, Math.max(0, at(t) - 0.5));
+    from[t] = Math.floor(f);
+    to[t] = Math.min(length - 1, from[t] + 1);
+    weight[t] = f - from[t];
+  }
+  return { from, to, weight };
+}
+
 /** Horizontal interpolation shared by every plate and its edge gradients. */
 function plateColumns(
   { width, height }: Field,
@@ -728,17 +776,7 @@ function plateColumns(
     { shift: 1, field: normalDistance },
   ].map(({ shift, field }) => {
     const columns = new Float64Array(height * INLAY_SIZE);
-    const from = new Int32Array(INLAY_SIZE);
-    const to = new Int32Array(INLAY_SIZE);
-    const weight = new Float64Array(INLAY_SIZE);
-    for (let t = 0; t < INLAY_SIZE; t++) {
-      const x = (t + 0.5) * perTexel + shift;
-      const fx = Math.min(width - 1, Math.max(0, x - 0.5));
-      const x0 = Math.floor(fx);
-      from[t] = x0;
-      to[t] = Math.min(width - 1, x0 + 1);
-      weight[t] = fx - x0;
-    }
+    const { from, to, weight } = linearTaps(INLAY_SIZE, width, (t) => (t + 0.5) * perTexel + shift);
     for (let y = 0; y < height; y++) {
       const line = y * width;
       const offset = y * INLAY_SIZE;
@@ -751,6 +789,39 @@ function plateColumns(
 }
 
 /**
+ * Glass density along pixel rows, read at every tap of every texel. The taps
+ * move down the logo, so only the last two rows are kept.
+ */
+function densityRows({ width }: Field, tone: Uint8Array) {
+  const perTexel = width / INLAY_SIZE;
+  // One tap per texel where the tile is finer than the logo's pixels, more
+  // where a texel covers several of them.
+  const taps = Math.max(1, Math.ceil(perTexel));
+  const count = INLAY_SIZE * taps;
+  const { from, to, weight } = linearTaps(
+    count,
+    width,
+    (i) => (Math.floor(i / taps) + 0.5) * perTexel + (((i % taps) + 0.5) / taps - 0.5) * perTexel,
+  );
+  const rows = [new Float64Array(count), new Float64Array(count)];
+  const held = [-1, -1];
+  const rowAt = (y: number) => {
+    const slot = y & 1;
+    const row = rows[slot];
+    if (held[slot] !== y) {
+      held[slot] = y;
+      const line = y * width;
+      for (let i = 0; i < count; i++)
+        row[i] =
+          (tone[line + from[i]] / TONE_UNIT) * (1 - weight[i]) +
+          (tone[line + to[i]] / TONE_UNIT) * weight[i];
+    }
+    return row;
+  };
+  return { taps, rowAt };
+}
+
+/**
  * One row of the cut-out field: the logo `span` pixels tall around the row's
  * cut, sampled as glass density and signed distance.
  */
@@ -759,7 +830,7 @@ function plateRow(
   row: CutRow,
   glass: ReturnType<typeof glassOf>,
   columns: Float64Array[],
-  density: ((i: number) => number) | null,
+  density: ReturnType<typeof densityRows> | null,
   span: number,
   depth: number,
   out: Float32Array,
@@ -774,65 +845,65 @@ function plateRow(
   const perTexel = width / INLAY_SIZE;
   const perLine = span / depth;
   const limit = (2 * span) / height;
-  // Density taps per texel: one where the tile is finer than the logo's
-  // pixels, more where a texel covers several of them.
-  const tapsX = Math.max(1, Math.ceil(perTexel));
+  const tapsX = density?.taps ?? 1;
   const tapsY = Math.max(1, Math.ceil(perLine));
+  const sums = new Float64Array(INLAY_SIZE);
+  const thicknessAt = new Int32Array(INLAY_SIZE);
+  for (let t = 0; t < INLAY_SIZE; t++)
+    thicknessAt[t] = Math.min(halfWidth - 1, Math.max(0, Math.floor(((t + 0.5) * perTexel) / 2)));
   const [distance, left, middle, right] = columns;
-  const rowAt = (y: number) => {
+  // The two pixel rows a height falls between and the lower one's share.
+  const between = (y: number) => {
     const fy = Math.min(height - 1, Math.max(0, y - 0.5));
     const y0 = Math.floor(fy);
-    return [y0 * INLAY_SIZE, Math.min(height - 1, y0 + 1) * INLAY_SIZE, fy - y0] as const;
+    return [y0, Math.min(height - 1, y0 + 1), fy - y0] as const;
   };
-  const at = (samples: Float64Array, t: number, [top, bottom, ty]: ReturnType<typeof rowAt>) =>
-    samples[top + t] * (1 - ty) + samples[bottom + t] * ty;
   for (let line = 0; line < depth; line++) {
     const y = center + ((line + 0.5) / depth - 0.5) * span;
-    const above = rowAt(y - 1);
-    const here = rowAt(y);
-    const below = rowAt(y + 1);
-    const cy = Math.min(halfHeight - 1, Math.max(0, Math.floor(y / 2)));
-    for (let t = 0; t < INLAY_SIZE; t++) {
-      const x = (t + 0.5) * perTexel;
+    if (density) {
       // The density is defined at every pixel (past the ink it continues the
       // ink's), so it is read smoothly between pixels: a texel is usually
       // smaller than a pixel of the logo, and picking whole pixels would
       // print the raster's steps into the glass.
-      let sum = 0;
-      if (density)
-        for (let sy = 0; sy < tapsY; sy++) {
-          const fy = Math.min(
-            height - 1,
-            Math.max(0, y + ((sy + 0.5) / tapsY - 0.5) * perLine - 0.5),
-          );
-          const y0 = Math.floor(fy);
-          const y1 = Math.min(height - 1, y0 + 1);
-          const ty = fy - y0;
-          for (let sx = 0; sx < tapsX; sx++) {
-            const fx = Math.min(
-              width - 1,
-              Math.max(0, x + ((sx + 0.5) / tapsX - 0.5) * perTexel - 0.5),
-            );
-            const x0 = Math.floor(fx);
-            const x1 = Math.min(width - 1, x0 + 1);
-            const tx = fx - x0;
-            sum +=
-              (density(y0 * width + x0) * (1 - tx) + density(y0 * width + x1) * tx) * (1 - ty) +
-              (density(y1 * width + x0) * (1 - tx) + density(y1 * width + x1) * tx) * ty;
-          }
-        }
+      sums.fill(0);
+      for (let sy = 0; sy < tapsY; sy++) {
+        const [y0, y1, ty] = between(y + ((sy + 0.5) / tapsY - 0.5) * perLine);
+        const top = density.rowAt(y0);
+        const bottom = density.rowAt(y1);
+        for (let i = 0, t = 0; t < INLAY_SIZE; t++)
+          for (let sx = 0; sx < tapsX; sx++, i++) sums[t] += top[i] * (1 - ty) + bottom[i] * ty;
+      }
+    }
+    const [a0, a1, a] = between(y - 1);
+    const [h0, h1, h] = between(y);
+    const [b0, b1, b] = between(y + 1);
+    const aTop = a0 * INLAY_SIZE,
+      aBottom = a1 * INLAY_SIZE,
+      hTop = h0 * INLAY_SIZE,
+      hBottom = h1 * INLAY_SIZE,
+      bTop = b0 * INLAY_SIZE,
+      bBottom = b1 * INLAY_SIZE;
+    const thicknessRow = Math.min(halfHeight - 1, Math.max(0, Math.floor(y / 2))) * halfWidth;
+    const texels = widthOffset + line * INLAY_SIZE;
+    for (let t = 0; t < INLAY_SIZE; t++) {
       const o = offset + (line * INLAY_SIZE + t) * 4;
-      out[o] = density ? sum / (tapsX * tapsY) : 1;
+      out[o] = density ? sums[t] / (tapsX * tapsY) : 1;
       // Logo heights, clamped where it no longer matters (two rows away).
-      out[o + 1] = Math.max(-limit, Math.min(limit, at(distance, t, here) / height));
-      const gx = at(right, t, here) - at(left, t, here);
-      const gy = at(middle, t, below) - at(middle, t, above);
+      const edge = distance[hTop + t] * (1 - h) + distance[hBottom + t] * h;
+      out[o + 1] = Math.max(-limit, Math.min(limit, edge / height));
+      const gx =
+        right[hTop + t] * (1 - h) +
+        right[hBottom + t] * h -
+        (left[hTop + t] * (1 - h) + left[hBottom + t] * h);
+      const gy =
+        middle[bTop + t] * (1 - b) +
+        middle[bBottom + t] * b -
+        (middle[aTop + t] * (1 - a) + middle[aBottom + t] * a);
       // These gradients are bounded by the size of the source raster.
       const length = Math.sqrt(gx * gx + gy * gy) || 1;
       out[o + 2] = gx / length;
       out[o + 3] = gy / length;
-      const cx = Math.min(halfWidth - 1, Math.max(0, Math.floor(x / 2)));
-      widths[widthOffset + line * INLAY_SIZE + t] = glass.thickness[cy * halfWidth + cx] / height;
+      widths[texels + t] = glass.thickness[thicknessRow + thicknessAt[t]] / height;
     }
   }
 }
@@ -844,7 +915,7 @@ function plateRow(
  * slider only re-cuts it.
  */
 /** silhouette: the shape is the logo's own outline (a badge's hull). */
-type Outline = { data: Float32Array; near: Uint8Array; silhouette: boolean };
+type Outline = { data: Float32Array; silhouette: boolean };
 type Analysis = {
   coverage: LogoCoverage;
   /**
@@ -867,6 +938,7 @@ type Analysis = {
   toInk?: { field: Float32Array; ink: Uint8Array; width: number; height: number; pad: number };
   outlines: Map<number, Outline>;
   pieces: Map<Float32Array, ReturnType<typeof labelPieces>>;
+  designs: Map<Float32Array, ReturnType<typeof measureDesign>>;
   layouts: Map<string, GlassSlabLayout>;
 };
 let lastAnalysis: Analysis | null = null;
@@ -876,6 +948,7 @@ function analyze(coverage: LogoCoverage) {
       coverage,
       outlines: new Map(),
       pieces: new Map(),
+      designs: new Map(),
       glass: new Map(),
       bodies: new Map(),
       layouts: new Map(),
@@ -893,32 +966,33 @@ function dropSpecks(
   value: number,
   minArea: number,
 ) {
-  const seen = new Uint8Array(mask.length);
-  const stack = new Int32Array(mask.length);
-  const region = new Int32Array(minArea);
-  let size = 0;
-  const visit = (i: number) => {
-    if (!seen[i] && mask[i] === value) {
-      seen[i] = 1;
-      stack[size++] = i;
+  // Pixels known to belong to a region that stays.
+  const kept = new Uint8Array(mask.length);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const start = y * width + x;
+      if (mask[start] !== value) continue;
+      if (!(x > 0 && kept[start - 1]) && !(y > 0 && kept[start - width])) {
+        // Collect the region, only until it is large enough.
+        const region = [start];
+        for (let k = 0; k < region.length && region.length < minArea; k++) {
+          const i = region[k];
+          const ix = i % width;
+          for (const next of [
+            ix > 0 ? i - 1 : -1,
+            ix < width - 1 ? i + 1 : -1,
+            i - width,
+            i + width,
+          ])
+            if (mask[next] === value && !region.includes(next)) region.push(next);
+        }
+        if (region.length < minArea) {
+          for (const i of region) mask[i] = 1 - value;
+          continue;
+        }
+      }
+      kept[start] = 1;
     }
-  };
-  for (let start = 0; start < mask.length; start++) {
-    if (seen[start] || mask[start] !== value) continue;
-    let area = 0;
-    visit(start);
-    while (size) {
-      const i = stack[--size];
-      if (area < minArea) region[area] = i;
-      area++;
-      const x = i % width;
-      if (x > 0) visit(i - 1);
-      if (x < width - 1) visit(i + 1);
-      if (i >= width) visit(i - width);
-      if (i + width < mask.length) visit(i + width);
-    }
-    if (area < minArea) for (let i = 0; i < area; i++) mask[region[i]] = 1 - value;
-  }
 }
 
 /**
@@ -1001,39 +1075,7 @@ function refineCutDistance(
  * outline. Only the signed distance near the bevel is changed.
  */
 function stabilizeCutContour(distance: Float32Array, { width, height }: Field) {
-  const horizontal = new Float32Array(distance.length);
-  const filtered = new Float32Array(distance.length);
-  const columnSums = new Float64Array(width);
-  let source = distance;
-  for (const radius of [2, 2, 1]) {
-    const window = 2 * radius + 1;
-    for (let y = 0; y < height; y++) {
-      const row = y * width;
-      let sum = 0;
-      for (let dx = -radius; dx <= radius; dx++)
-        sum += source[row + Math.min(width - 1, Math.max(0, dx))];
-      for (let x = 0; x < width; x++) {
-        horizontal[row + x] = sum / window;
-        sum +=
-          source[row + Math.min(width - 1, x + radius + 1)] - source[row + Math.max(0, x - radius)];
-      }
-    }
-    columnSums.fill(0);
-    for (let dy = -radius; dy <= radius; dy++) {
-      const row = Math.min(height - 1, Math.max(0, dy)) * width;
-      for (let x = 0; x < width; x++) columnSums[x] += horizontal[row + x];
-    }
-    for (let y = 0; y < height; y++) {
-      const row = y * width;
-      const leaving = Math.max(0, y - radius) * width;
-      const entering = Math.min(height - 1, y + radius + 1) * width;
-      for (let x = 0; x < width; x++) {
-        filtered[row + x] = columnSums[x] / window;
-        columnSums[x] += horizontal[entering + x] - horizontal[leaving + x];
-      }
-    }
-    source = filtered;
-  }
+  const filtered = blurField(distance, width, height, [2, 2, 1]);
   for (let i = 0; i < distance.length; i++) {
     const near = 5 - Math.abs(distance[i]);
     if (near <= 0) continue;
@@ -1147,21 +1189,31 @@ function glassOf(analysis: Analysis, body: Float32Array, silhouette: boolean) {
         for (let k = -taps; k <= taps; k++)
           total += kernel[k + taps] = Math.exp(-(k * k) / (2 * sigma * sigma));
         for (let k = 0; k < kernel.length; k++) kernel[k] /= total;
-        const pass = (from: Float32Array, horizontal: boolean) => {
-          const to = new Float32Array(from.length);
-          for (let y = 0; y < h; y++)
-            for (let x = 0; x < w; x++) {
-              let sum = 0;
-              for (let k = -taps; k <= taps; k++) {
-                const xx = horizontal ? Math.min(w - 1, Math.max(0, x + k)) : x;
-                const yy = horizontal ? y : Math.min(h - 1, Math.max(0, y + k));
-                sum += from[yy * w + xx] * kernel[k + taps];
-              }
-              to[y * w + x] = sum;
-            }
-          return to;
-        };
-        return pass(pass(src, true), false);
+        // Whole rows at a time: every tap adds its row, or the row shifted
+        // by the tap, to the sums.
+        const sums = new Float64Array(w);
+        const across = new Float32Array(src.length);
+        const line = new Float32Array(w + 2 * taps);
+        for (let y = 0; y < h; y++) {
+          padRow(src, y * w, w, taps, line);
+          sums.fill(0);
+          for (let k = 0; k < kernel.length; k++) {
+            const share = kernel[k];
+            for (let x = 0; x < w; x++) sums[x] += line[x + k] * share;
+          }
+          across.set(sums, y * w);
+        }
+        const out = new Float32Array(src.length);
+        for (let y = 0; y < h; y++) {
+          sums.fill(0);
+          for (let k = 0; k < kernel.length; k++) {
+            const share = kernel[k];
+            const row = Math.min(h - 1, Math.max(0, y + k - taps)) * w;
+            for (let x = 0; x < w; x++) sums[x] += across[row + x] * share;
+          }
+          out.set(sums, y * w);
+        }
+        return out;
       };
       const soft = melt(half, radius / 2);
       if (silhouette) {
@@ -1182,23 +1234,24 @@ function glassOf(analysis: Analysis, body: Float32Array, silhouette: boolean) {
           soft[c] += (strong[c] - soft[c]) * t;
         }
       }
+      const columns = linearTaps(width, w, (x) => (x + 0.5) / 2);
+      const rows = linearTaps(height, h, (y) => (y + 0.5) / 2);
+      const wide = new Float64Array(width * h);
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < width; x++)
+          wide[y * width + x] =
+            soft[y * w + columns.from[x]] * (1 - columns.weight[x]) +
+            soft[y * w + columns.to[x]] * columns.weight[x];
       for (let y = 0; y < height; y++) {
-        const fy = Math.min(h - 1, Math.max(0, (y + 0.5) / 2 - 0.5));
-        const y0 = Math.floor(fy),
-          y1 = Math.min(h - 1, y0 + 1),
-          ty = fy - y0;
-        for (let x = 0; x < width; x++) {
-          const fx = Math.min(w - 1, Math.max(0, (x + 0.5) / 2 - 0.5));
-          const x0 = Math.floor(fx),
-            x1 = Math.min(w - 1, x0 + 1),
-            tx = fx - x0;
-          const top = soft[y0 * w + x0] * (1 - tx) + soft[y0 * w + x1] * tx;
-          const bottom = soft[y1 * w + x0] * (1 - tx) + soft[y1 * w + x1] * tx;
-          field[y * width + x] = top * (1 - ty) + bottom * ty;
-        }
+        const top = rows.from[y] * width,
+          bottom = rows.to[y] * width,
+          ty = rows.weight[y];
+        for (let x = 0; x < width; x++)
+          field[y * width + x] = wide[top + x] * (1 - ty) + wide[bottom + x] * ty;
       }
     }
-    const inside = Uint8Array.from(field, (v) => (v >= 0.5 ? 1 : 0));
+    const inside = new Uint8Array(field.length);
+    for (let i = 0; i < inside.length; i++) inside[i] = field[i] >= 0.5 ? 1 : 0;
     dropSpecks(inside, width, height, 1, MIN_DETAIL_AREA);
     dropSpecks(inside, width, height, 0, MIN_DETAIL_AREA);
     const outside = inside.map((v) => 1 - v);
@@ -1233,9 +1286,10 @@ function glassOf(analysis: Analysis, body: Float32Array, silhouette: boolean) {
       w,
       h,
     );
+    const core = new Uint8Array(w * h);
     for (const share of [0.08, 0.14, 0.2, 0.28]) {
       const reach = ((share * pitch) / 2) ** 2;
-      const core = Uint8Array.from(toEdge, (d) => (d > reach ? 1 : 0));
+      for (let c = 0; c < core.length; c++) core[c] = toEdge[c] > reach ? 1 : 0;
       const toCore = distanceSquared(core, w, h);
       for (let c = 0; c < half.length; c++)
         if (half[c] && toCore[c] <= reach) thickness[c] = share * pitch;
@@ -1248,6 +1302,26 @@ function piecesOf(analysis: Analysis, body: Float32Array) {
   let pieces = analysis.pieces.get(body);
   if (!pieces) analysis.pieces.set(body, (pieces = labelPieces(body, analysis.coverage)));
   return pieces;
+}
+
+/** Pixels of a body, those that are white or empty, and those darker or lighter than its color. */
+function measureDesign({ data, white, tone }: LogoCoverage, body: Float32Array) {
+  let area = 0,
+    gaps = 0,
+    toned = 0;
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] < 0.5) continue;
+    area++;
+    const glass = white ? Math.min(data[i], 1 - white[i] / 255) : data[i];
+    if (glass < 0.5) gaps++;
+    else if (tone && Math.abs(tone[i] - TONE_UNIT) > TONE_UNIT / 4) toned++;
+  }
+  return { area, gaps, toned };
+}
+function designOf(analysis: Analysis, body: Float32Array) {
+  let design = analysis.designs.get(body);
+  if (!design) analysis.designs.set(body, (design = measureDesign(analysis.coverage, body)));
+  return design;
 }
 
 /**
@@ -1372,9 +1446,7 @@ function outlineOf(analysis: Analysis, radius: number): Outline {
           if (inside > filled[i]) filled[i] = inside;
         }
   }
-  const opening = new Uint8Array(width * height);
-  for (let i = 0; i < opening.length; i++) if (filled[i] >= 0.5 && data[i] < 0.5) opening[i] = 1;
-  outline = { data: filled, near: dilate(opening, analysis.coverage, 2), silhouette: badge };
+  outline = { data: filled, silhouette: badge };
   analysis.outlines.set(key, outline);
   return outline;
 }
@@ -1502,7 +1574,6 @@ export function sliceLogo(coverage: LogoCoverage, options: SliceOptions): GlassS
     return existing;
   }
   const pitchPx = height / count;
-  const toneAt = tone ? (i: number) => tone[i] / TONE_UNIT : () => 1;
   let body = coverage.data;
   // Whether the body is the logo's own outline: past it, each disc keeps its
   // clean elliptical end. Otherwise (a script's merged outline) the space
@@ -1596,23 +1667,13 @@ export function sliceLogo(coverage: LogoCoverage, options: SliceOptions): GlassS
   let inlay: GlassSlabLayout['inlay'];
   // Cut the logo out of its discs when white or empty parts fall inside them
   // (an emblem's design, a script's counters), or when it has darker parts.
-  let bodyArea = 0,
-    gaps = 0,
-    toned = 0;
-  const { white } = coverage;
-  if (renderMode !== 'ellipses') {
-    for (let i = 0; i < body.length; i++) {
-      if (body[i] < 0.5) continue;
-      bodyArea++;
-      const glass = white ? Math.min(coverage.data[i], 1 - white[i] / 255) : coverage.data[i];
-      if (glass < 0.5) gaps++;
-      else if (tone && Math.abs(tone[i] - TONE_UNIT) > TONE_UNIT / 4) toned++;
-    }
-  }
+  const design = renderMode === 'ellipses' ? null : designOf(analysis, body);
   if (
     rows.length &&
-    renderMode !== 'ellipses' &&
-    (renderMode === 'detailed' || gaps >= 0.01 * bodyArea || toned >= 0.01 * bodyArea)
+    design &&
+    (renderMode === 'detailed' ||
+      design.gaps >= 0.01 * design.area ||
+      design.toned >= 0.01 * design.area)
   ) {
     const depth = Math.max(8, Math.min(INLAY_DEPTH, Math.floor(INLAY_HEIGHT / rows.length)));
     const perRow = INLAY_SIZE * depth * 4;
@@ -1620,6 +1681,7 @@ export function sliceLogo(coverage: LogoCoverage, options: SliceOptions): GlassS
     const widths = new Float32Array(rows.length * INLAY_SIZE * depth);
     const cut = glassOf(analysis, body, silhouette);
     const columns = plateColumns(coverage, cut.distance, cut.normalDistance);
+    const density = tone && design.toned ? densityRows(coverage, tone) : null;
     const span = PLATE_SPAN * pitchPx;
     rows.forEach((row, k) =>
       plateRow(
@@ -1627,7 +1689,7 @@ export function sliceLogo(coverage: LogoCoverage, options: SliceOptions): GlassS
         row,
         cut,
         columns,
-        toned ? toneAt : null,
+        density,
         span,
         depth,
         data,

@@ -65,6 +65,8 @@ export type SolidPart = {
   ny: Float64Array;
   count: number;
   radius: number;
+  /** The piece's points from left to right, as last projected. */
+  order: Int32Array;
   /** Bounding circle of the rounded part. */
   cx: number;
   cy: number;
@@ -300,7 +302,6 @@ export function solidRotation(pitch: number, yaw: number, out: Float64Array = ne
 
 const scratchX = new Float64Array(256),
   scratchY = new Float64Array(256),
-  scratchOrder = new Int32Array(256),
   scratchHull = new Int32Array(512);
 
 /** Projects one piece with rotation `m` (or none) into a rounded 2D part. */
@@ -340,9 +341,22 @@ export function projectPiece(piece: SolidPiece, m: Float64Array | null, part: So
     return;
   }
   // Andrew's monotone chain over preallocated index buffers (no allocation).
-  for (let i = 0; i < n; i++) scratchOrder[i] = i;
-  const order = scratchOrder.subarray(0, n);
-  order.sort((a, b) => scratchX[a] - scratchX[b] || scratchY[a] - scratchY[b]);
+  // Points sort by x, then y, then index. A volume turns little between two
+  // frames, so its last order is nearly right and takes few moves to mend.
+  const { order } = part;
+  for (let i = 1; i < n; i++) {
+    const p = order[i],
+      x = scratchX[p],
+      y = scratchY[p];
+    let k = i - 1;
+    for (; k >= 0; k--) {
+      const q = order[k],
+        dx = scratchX[q] - x || scratchY[q] - y || q - p;
+      if (dx < 0) break;
+      order[k + 1] = q;
+    }
+    order[k + 1] = p;
+  }
   const cross = (o: number, a: number, b: number) =>
     (scratchX[a] - scratchX[o]) * (scratchY[b] - scratchY[o]) -
     (scratchY[a] - scratchY[o]) * (scratchX[b] - scratchX[o]);
@@ -398,6 +412,7 @@ export function createPart(piece: SolidPiece): SolidPart {
     ny: new Float64Array(n),
     count: 0,
     radius: piece.radius,
+    order: Int32Array.from({ length: n }, (_, i) => i),
     cx: 0,
     cy: 0,
     bound: 0,
@@ -423,8 +438,17 @@ export function finishPart(part: SolidPart) {
   }
   cx /= count;
   cy /= count;
-  let bound = 0;
-  for (let i = 0; i < count; i++) bound = Math.max(bound, Math.hypot(x[i] - cx, y[i] - cy));
+  let bound = 0,
+    farthest = 0;
+  for (let i = 0; i < count; i++) {
+    const dx = x[i] - cx,
+      dy = y[i] - cy,
+      square = dx * dx + dy * dy;
+    // Clearly nearer than the farthest so far: no need for its exact length.
+    if (square < farthest * 0.999999) continue;
+    farthest = Math.max(farthest, square);
+    bound = Math.max(bound, Math.hypot(dx, dy));
+  }
   part.cx = cx;
   part.cy = cy;
   part.bound = bound + part.radius;
@@ -435,14 +459,23 @@ export function partDistance(part: SolidPart, px: number, py: number) {
   const { x, y, count, radius } = part;
   if (count === 1) return Math.hypot(px - x[0], py - y[0]) - radius;
   let inside = true,
-    best = Infinity;
+    best = Infinity,
+    nearest = Infinity;
   for (let i = 0; i < count; i++) {
     const j = i + 1 === count ? 0 : i + 1;
     const ex = x[j] - x[i],
-      ey = y[j] - y[i];
-    const t = Math.max(0, Math.min(1, ((px - x[i]) * ex + (py - y[i]) * ey) / (ex * ex + ey * ey)));
-    best = Math.min(best, Math.hypot(px - x[i] - ex * t, py - y[i] - ey * t));
-    if ((px - x[i]) * part.nx[i] + (py - y[i]) * part.ny[i] > 0) inside = false;
+      ey = y[j] - y[i],
+      rx = px - x[i],
+      ry = py - y[i];
+    if (rx * part.nx[i] + ry * part.ny[i] > 0) inside = false;
+    const t = Math.max(0, Math.min(1, (rx * ex + ry * ey) / (ex * ex + ey * ey)));
+    const dx = rx - ex * t,
+      dy = ry - ey * t,
+      square = dx * dx + dy * dy;
+    // Clearly farther than the nearest edge so far: no need for its exact length.
+    if (square > nearest * 1.000001) continue;
+    nearest = Math.min(nearest, square);
+    best = Math.min(best, Math.hypot(dx, dy));
   }
   return (inside ? -best : best) - radius;
 }
@@ -450,7 +483,11 @@ export function partDistance(part: SolidPart, px: number, py: number) {
 /** Signed distance to a projected silhouette (a list of parts). */
 export function partsDistance(parts: readonly SolidPart[], px: number, py: number) {
   let best = Infinity;
-  for (const part of parts) best = Math.min(best, partDistance(part, px, py));
+  for (const part of parts) {
+    // A part lies within its bounding circle, so one farther than the best loses.
+    if (Math.hypot(px - part.cx, py - part.cy) - part.bound > best + 1e-9) continue;
+    best = Math.min(best, partDistance(part, px, py));
+  }
   return best;
 }
 /** Signed distance to the resting silhouette. */
@@ -520,14 +557,25 @@ function buildShape(kind: SolidKind): SolidShape {
       sx = 0,
       sy = 0,
       sxx = 0;
-    for (let gy = minY + cell / 2; gy < maxY; gy += cell)
-      for (let gx = minX + cell / 2; gx < maxX; gx += cell)
-        if (partsDistance(parts, gx, gy) <= 0) {
-          area += cellArea;
-          sx += gx * cellArea;
-          sy += gy * cellArea;
-          sxx += (gx * gx + gy * gy) * cellArea;
+    for (let gy = minY + cell / 2; gy < maxY; gy += cell) {
+      // No edge lies nearer than the distance measured at a sample, so the
+      // samples within that reach are on the same side of the silhouette.
+      let inside = false,
+        reach = 0;
+      for (let gx = minX + cell / 2; gx < maxX; gx += cell) {
+        reach -= cell;
+        if (reach < 1e-9) {
+          const distance = partsDistance(parts, gx, gy);
+          inside = distance <= 0;
+          reach = Math.abs(distance);
         }
+        if (!inside) continue;
+        area += cellArea;
+        sx += gx * cellArea;
+        sy += gy * cellArea;
+        sxx += (gx * gx + gy * gy) * cellArea;
+      }
+    }
     return { area, cx: sx / area, cy: sy / area, sxx };
   };
   const first = sample(project());
@@ -662,16 +710,20 @@ export function tracePart(
     const j = i + 1 === count ? 0 : i + 1;
     return (py(i) + py(j)) / 2 + ny[i] * radius;
   };
+  const short = (i: number) => {
+    const j = i + 1 === count ? 0 : i + 1;
+    return Math.hypot(x[j] - x[i], y[j] - y[i]) < smoothEdge;
+  };
   ctx.moveTo(midX(0), midY(0));
+  let shortBefore = short(0);
   for (let k = 1; k <= count; k++) {
     const vertex = k === count ? 0 : k,
       before = k - 1;
     const dot = nx[before] * nx[vertex] + ny[before] * ny[vertex];
-    const after = vertex + 1 === count ? 0 : vertex + 1;
-    const short =
-      Math.hypot(x[vertex] - x[before], y[vertex] - y[before]) < smoothEdge &&
-      Math.hypot(x[after] - x[vertex], y[after] - y[vertex]) < smoothEdge;
-    if (dot > smoothCorner && short) {
+    const shortAfter = short(vertex);
+    const smooth = dot > smoothCorner && shortBefore && shortAfter;
+    shortBefore = shortAfter;
+    if (smooth) {
       // Offset corner: where both offset edges meet.
       const f = radius / (1 + dot);
       ctx.quadraticCurveTo(
@@ -727,6 +779,36 @@ function eyeOutline(shape: SolidShape) {
   }
   return points;
 }
+
+/**
+ * The eyes of a curved face as decals on the unit sphere, before the face
+ * turns: x, y, z of each eye's center, then of its outline.
+ */
+function wrapEyes(
+  shape: SolidShape,
+  r: Vec3,
+  outline: Float64Array,
+  open: number,
+  out: Float64Array,
+) {
+  let write = 0;
+  for (let e = 0; e < 2; e++) {
+    const side = e ? 1 : -1;
+    for (let i = -2; i < outline.length; i += 2) {
+      const u = (side * shape.eye.spread + (i < 0 ? 0 : outline[i])) / r[0],
+        v = ((i < 0 ? 0 : outline[i + 1]) * open) / r[1];
+      const rho = Math.hypot(u, v);
+      const f = rho > 1e-9 ? Math.sin(rho) / rho : 1;
+      out[write++] = u * f;
+      out[write++] = v * f;
+      out[write++] = Math.cos(rho);
+    }
+  }
+  return out;
+}
+/** Only a blink reshapes the decals, so those of open eyes are kept per kind. */
+const openEyes = new Map<SolidKind, Float64Array>();
+const blinkingEyes = new Float64Array(((capsuleSegments + 1) * 2 + 1) * 2 * 3);
 
 /** Bit 0: left eye faces the viewer; bit 1: right eye. Set by `solidEyes`. */
 export let solidEyesVisible = 3;
@@ -797,17 +879,19 @@ export function solidEyes(
   const kx = -lookY / axisLength,
     ky = lookX / axisLength;
   const { c, r } = face;
+  let decals =
+    open === 1 ? openEyes.get(shape.kind) : wrapEyes(shape, r, outline, open, blinkingEyes);
+  if (!decals) {
+    decals = wrapEyes(shape, r, outline, 1, new Float64Array(blinkingEyes.length));
+    openEyes.set(shape.kind, decals);
+  }
+  let read = 0;
   for (let e = 0; e < 2; e++) {
-    const side = e ? 1 : -1;
     for (let i = -1; i < perEye; i++) {
       // i = -1 is the eye center, used for visibility.
-      const u = (side * spread + (i < 0 ? 0 : outline[i * 2])) / r[0],
-        v = ((i < 0 ? 0 : outline[i * 2 + 1]) * open) / r[1];
-      const rho = Math.hypot(u, v);
-      const f = rho > 1e-9 ? Math.sin(rho) / rho : 1;
-      const sx = u * f,
-        sy = v * f,
-        sz = Math.cos(rho);
+      const sx = decals[read++],
+        sy = decals[read++],
+        sz = decals[read++];
       // Rodrigues rotation with axis k = (kx, ky, 0).
       const dot = kx * sx + ky * sy;
       const X = sx * cos + ky * sz * sin + kx * dot * (1 - cos),

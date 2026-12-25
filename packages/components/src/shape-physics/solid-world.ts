@@ -70,6 +70,8 @@ export type SolidBody = {
   maxX: number;
   maxY: number;
   parts: SolidPart[];
+  /** Pose of `parts` (x, y, angle, scale; NaN when stale) and their exact box. */
+  placed: Float64Array;
 };
 
 type ContactPoint = {
@@ -195,6 +197,7 @@ export function createSolidBody(
     maxX: 0,
     maxY: 0,
     parts: [],
+    placed: new Float64Array(8),
   };
   attachSolidShape(body, shape);
   setSolidRadius(body, radius);
@@ -211,6 +214,7 @@ export function attachSolidShape(body: SolidBody, shape: SolidShape) {
   });
   body.local = shape.colliderIndex.map((i) => body.paint[i]);
   body.parts = shape.colliderIndex.map((i) => createPart(shape.pieces[i]));
+  body.placed[0] = NaN;
   body.turned = false;
   body.pitch = body.yaw = 0;
 }
@@ -223,6 +227,7 @@ export function projectSolidBody(body: SolidBody) {
   const turned = Math.abs(body.pitch) + Math.abs(body.yaw) > 2e-3;
   if (!turned && !body.turned) return;
   body.turned = turned;
+  body.placed[0] = NaN;
   const pieces = body.shape.pieces;
   if (turned) {
     solidRotation(body.pitch, body.yaw, body.rotation);
@@ -249,33 +254,44 @@ export function setSolidRadius(body: SolidBody, radius: number) {
  */
 export function partProfile(part: SolidPart, x: number, direction: number) {
   const { count, radius } = part;
-  let best = NaN;
-  const better = (y: number) => {
-    if (Number.isNaN(best) || (direction > 0 ? y < best : y > best)) best = y;
-  };
+  // The line passes beside the part's bounding circle.
+  if (Math.abs(x - part.cx) > part.bound + 1e-6) return NaN;
+  const higher = direction > 0;
+  let best = higher ? Infinity : -Infinity;
   for (let i = 0; i < count; i++) {
     const dx = x - part.x[i];
     if (Math.abs(dx) <= radius) {
-      const rise = Math.sqrt(radius * radius - dx * dx);
-      better(part.y[i] - direction * rise);
+      const y = part.y[i] - direction * Math.sqrt(radius * radius - dx * dx);
+      if (higher ? y < best : y > best) best = y;
     }
     if (count === 1) break;
     // Offset edges facing the open side.
     const ny = part.ny[i];
-    if (direction > 0 ? ny >= 0 : ny <= 0) continue;
+    if (higher ? ny >= 0 : ny <= 0) continue;
     const j = i + 1 === count ? 0 : i + 1;
     const ax = part.x[i] + part.nx[i] * radius,
       bx = part.x[j] + part.nx[i] * radius;
     if ((x - ax) * (x - bx) > 0 || ax === bx) continue;
     const t = (x - ax) / (bx - ax);
-    better(part.y[i] + (part.y[j] - part.y[i]) * t + ny * radius);
+    const y = part.y[i] + (part.y[j] - part.y[i]) * t + ny * radius;
+    if (higher ? y < best : y > best) best = y;
   }
-  return best;
+  return Number.isFinite(best) ? best : NaN;
 }
 
 /** Moves the collision parts into world space and refreshes the AABB. */
 export function updateSolidTransform(body: SolidBody, margin = 0) {
   const scale = body.radius * body.growth;
+  const at = body.placed;
+  // A step starts where the last one ended: only the margin changes then.
+  if (at[0] !== body.x || at[1] !== body.y || at[2] !== body.angle || at[3] !== scale)
+    placeParts(body, scale);
+  body.minX = at[4] - margin;
+  body.minY = at[5] - margin;
+  body.maxX = at[6] + margin;
+  body.maxY = at[7] + margin;
+}
+function placeParts(body: SolidBody, scale: number) {
   const cos = Math.cos(body.angle),
     sin = Math.sin(body.angle);
   let minX = Infinity,
@@ -310,10 +326,15 @@ export function updateSolidTransform(body: SolidBody, margin = 0) {
     target.cy = body.y + cx * sin + cy * cos;
     target.bound = source.bound * scale;
   }
-  body.minX = minX - margin;
-  body.minY = minY - margin;
-  body.maxX = maxX + margin;
-  body.maxY = maxY + margin;
+  const at = body.placed;
+  at[0] = body.x;
+  at[1] = body.y;
+  at[2] = body.angle;
+  at[3] = scale;
+  at[4] = minX;
+  at[5] = minY;
+  at[6] = maxX;
+  at[7] = maxY;
 }
 export { finishPart };
 
@@ -408,24 +429,47 @@ function collidePolygonCircle(
 }
 
 let separationEdge = 0;
+/** Farthest that any edge of `a` keeps `b` away; the first such edge goes to `separationEdge`. */
 function maxSeparation(a: SolidPart, b: SolidPart) {
-  let best = -Infinity;
-  for (let i = 0; i < a.count; i++) {
-    const nx = a.nx[i],
-      ny = a.ny[i],
-      ax = a.x[i],
-      ay = a.y[i];
-    let s = Infinity;
-    for (let j = 0; j < b.count; j++) {
-      const d = nx * (b.x[j] - ax) + ny * (b.y[j] - ay);
-      if (d < s) s = d;
+  const { nx, ny, count } = a;
+  // The edge facing `b` the most is usually the one. Its separation is a floor
+  // that rules out nearly every other edge at its first vertices.
+  const towardX = b.cx - a.cx,
+    towardY = b.cy - a.cy;
+  let facing = 0,
+    most = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const d = nx[i] * towardX + ny[i] * towardY;
+    if (d > most) {
+      most = d;
+      facing = i;
     }
+  }
+  const floor = edgeSeparation(a, facing, b, -Infinity);
+  let best = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const s = i === facing ? floor : edgeSeparation(a, i, b, floor);
     if (s > best) {
       best = s;
       separationEdge = i;
     }
   }
   return best;
+}
+/** Nearest vertex of `b` past one edge of `a`, or -Infinity once it is below `floor`. */
+function edgeSeparation(a: SolidPart, edge: number, b: SolidPart, floor: number) {
+  const { x, y, count } = b;
+  const nx = a.nx[edge],
+    ny = a.ny[edge],
+    ax = a.x[edge],
+    ay = a.y[edge];
+  let s = Infinity;
+  for (let j = 0; j < count; j++) {
+    const d = nx * (x[j] - ax) + ny * (y[j] - ay);
+    if (d < floor) return -Infinity;
+    if (d < s) s = d;
+  }
+  return s;
 }
 
 // Closest points between two segments (Real-Time Collision Detection 5.1.9)
@@ -783,7 +827,11 @@ export function createSolidWorld() {
 
   function findRoot(body: SolidBody): SolidBody {
     let b = body;
-    while (bodies[b.root] !== b) b = bodies[b.root];
+    while (bodies[b.root] !== b) {
+      // Shorten the path for the next search.
+      b.root = bodies[b.root].root;
+      b = bodies[b.root];
+    }
     return b;
   }
 

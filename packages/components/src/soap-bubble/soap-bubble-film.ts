@@ -66,18 +66,7 @@ export function soapBubbleFilmTable() {
   const [columns, rows] = soapBubbleFilmSize;
   const count = lambda.length;
   const table = new Float32Array(columns * rows * 4);
-  // Phase and band spread grow linearly with thickness, so along a row each
-  // wavelength's cosine and sine are stepped by a rotation instead of being
-  // evaluated: two trigonometric pairs per wavelength and row, not per entry.
-  const cosPhase = new Float64Array(count);
-  const sinPhase = new Float64Array(count);
-  const stepCos = new Float64Array(count);
-  const stepSin = new Float64Array(count);
-  const spreadCos = new Float64Array(count);
-  const spreadSin = new Float64Array(count);
-  const spreadStepCos = new Float64Array(count);
-  const spreadStepSin = new Float64Array(count);
-  const spreadStep = new Float64Array(count);
+  const sums = new Float64Array(columns * 3);
   for (let row = 0; row < rows; row++) {
     const cosI = Math.max(1e-4, row / (rows - 1));
     const sin2 = 1 - cosI * cosI;
@@ -88,43 +77,46 @@ export function soapBubbleFilmTable() {
     const rp2 = rp * rp;
     // Optical path difference between the two reflected beams per column, in nm.
     const pathStep = (4 * Math.PI * WATER * soapBubbleFilmMax * cosT) / (columns - 1);
+    sums.fill(0);
+    // Phase and band spread grow linearly with thickness, so along a row each
+    // wavelength's cosine and sine are stepped by a rotation instead of being
+    // evaluated: two trigonometric pairs per wavelength and row, not per entry.
     for (let i = 0; i < count; i++) {
       const phase = pathStep / lambda[i];
-      const spread = 0.5 * phase * bandwidth[i];
-      cosPhase[i] = 1;
-      sinPhase[i] = 0;
-      stepCos[i] = Math.cos(phase);
-      stepSin[i] = Math.sin(phase);
-      spreadCos[i] = 1;
-      spreadSin[i] = 0;
-      spreadStepCos[i] = Math.cos(spread);
-      spreadStepSin[i] = Math.sin(spread);
-      spreadStep[i] = spread;
+      const spreadStep = 0.5 * phase * bandwidth[i];
+      const stepCos = Math.cos(phase);
+      const stepSin = Math.sin(phase);
+      const spreadStepCos = Math.cos(spreadStep);
+      const spreadStepSin = Math.sin(spreadStep);
+      const red = weights[i * 3];
+      const green = weights[i * 3 + 1];
+      const blue = weights[i * 3 + 2];
+      let phaseCos = 1;
+      let phaseSin = 0;
+      let spreadCos = 1;
+      let spreadSin = 0;
+      for (let column = 0; column < columns; column++) {
+        const spread = column * spreadStep;
+        const sinc = spread < 1e-3 ? 1 : spreadSin / spread;
+        const c = phaseCos * sinc;
+        const reflectance = 0.5 * (airy(rs2, c) + airy(rp2, c));
+        sums[column * 3] += reflectance * red;
+        sums[column * 3 + 1] += reflectance * green;
+        sums[column * 3 + 2] += reflectance * blue;
+        // On to the next column.
+        const lastPhase = phaseCos;
+        phaseCos = lastPhase * stepCos - phaseSin * stepSin;
+        phaseSin = phaseSin * stepCos + lastPhase * stepSin;
+        const lastSpread = spreadCos;
+        spreadCos = lastSpread * spreadStepCos - spreadSin * spreadStepSin;
+        spreadSin = spreadSin * spreadStepCos + lastSpread * spreadStepSin;
+      }
     }
     let index = row * columns * 4;
-    for (let column = 0; column < columns; column++) {
-      let r = 0;
-      let g = 0;
-      let b = 0;
-      for (let i = 0; i < count; i++) {
-        const spread = column * spreadStep[i];
-        const sinc = spread < 1e-3 ? 1 : spreadSin[i] / spread;
-        const c = cosPhase[i] * sinc;
-        const reflectance = 0.5 * (airy(rs2, c) + airy(rp2, c));
-        r += reflectance * weights[i * 3];
-        g += reflectance * weights[i * 3 + 1];
-        b += reflectance * weights[i * 3 + 2];
-        // On to the next column.
-        const phaseCos = cosPhase[i];
-        cosPhase[i] = phaseCos * stepCos[i] - sinPhase[i] * stepSin[i];
-        sinPhase[i] = sinPhase[i] * stepCos[i] + phaseCos * stepSin[i];
-        const bandCos = spreadCos[i];
-        spreadCos[i] = bandCos * spreadStepCos[i] - spreadSin[i] * spreadStepSin[i];
-        spreadSin[i] = spreadSin[i] * spreadStepCos[i] + bandCos * spreadStepSin[i];
-      }
-      table[index++] = Math.max(0, r);
-      table[index++] = Math.max(0, g);
-      table[index++] = Math.max(0, b);
+    for (let at = 0; at < sums.length; at += 3) {
+      table[index++] = Math.max(0, sums[at]);
+      table[index++] = Math.max(0, sums[at + 1]);
+      table[index++] = Math.max(0, sums[at + 2]);
       table[index++] = 1;
     }
   }

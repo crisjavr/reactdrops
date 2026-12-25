@@ -104,8 +104,11 @@ export function createContourMotionSpline(
       let separation = Math.abs(index - other);
       if (curve.closed) separation = Math.min(separation, curve.points.length - separation);
       if (separation < 5 || nx * normals[other].x + ny * normals[other].y > -0.7) continue;
-      const neighbor = curve.points[other];
-      limit = Math.min(limit, 0.18 * Math.hypot(point.x - neighbor.x, point.y - neighbor.y));
+      const dx = point.x - curve.points[other].x,
+        dy = point.y - curve.points[other].y;
+      // A hypotenuse is never shorter than a leg, so distant points cannot win.
+      if (0.18 * Math.max(Math.abs(dx), Math.abs(dy)) >= limit) continue;
+      limit = Math.min(limit, 0.18 * Math.hypot(dx, dy));
     }
     const weight = maximumTravel > 0 ? Math.min(1, limit / maximumTravel) : 0;
     const sine = gain * heightSine * weight,
@@ -145,6 +148,13 @@ export function createContourMotionSpline(
     ),
   };
 }
+
+// Bernstein weights of the sixteen steps that measure each cubic's length.
+const lengthWeights = Array.from({ length: 16 }, (_, index) => {
+  const t = (index + 1) / 16,
+    u = 1 - t;
+  return [u ** 3, 3 * u * u * t, 3 * u * t * t, t ** 3];
+});
 
 /** Each cubic stores four [rest x/y, cosine x/y, sine x/y] points plus a move flag. */
 export function compileContourPath(
@@ -199,21 +209,16 @@ export function compileContourPath(
     // Measure in the rest pose only. These material cut points never slide
     // around a changing contour as Canvas's native dash pattern would.
     const lengths = [0];
-    let previous = cubic[0];
-    for (let sample = 1; sample <= 16; sample++) {
-      const t = sample / 16,
-        u = 1 - t;
-      const at = [0, 1].map(
-        (axis) =>
-          u ** 3 * cubic[0][axis] +
-          3 * u * u * t * cubic[1][axis] +
-          3 * u * t * t * cubic[2][axis] +
-          t ** 3 * cubic[3][axis],
-      );
-      lengths.push(lengths.at(-1)! + Math.hypot(at[0] - previous[0], at[1] - previous[1]));
-      previous = at;
+    let length = 0,
+      [previousX, previousY] = cubic[0];
+    for (const [w0, w1, w2, w3] of lengthWeights) {
+      const x = w0 * cubic[0][0] + w1 * cubic[1][0] + w2 * cubic[2][0] + w3 * cubic[3][0],
+        y = w0 * cubic[0][1] + w1 * cubic[1][1] + w2 * cubic[2][1] + w3 * cubic[3][1];
+      length += Math.hypot(x - previousX, y - previousY);
+      lengths.push(length);
+      previousX = x;
+      previousY = y;
     }
-    const length = lengths.at(-1)!;
     const parameterAt = (offset: number) => {
       if (offset >= length) return 1;
       let sample = 1;
@@ -316,60 +321,68 @@ export function createElevationField(seed: number) {
     gradientX[i] = Math.cos(angle);
     gradientY[i] = Math.sin(angle);
   }
-  const gradient = (hash: number, x: number, y: number, cosine: number, sine: number) => {
-    const gx = gradientX[hash],
-      gy = gradientY[hash];
-    return (gx * cosine - gy * sine) * x + (gx * sine + gy * cosine) * y;
+  // A rotation turns every lattice gradient by the same angle, so turn the 256
+  // unit vectors once per time value instead of four times per noise lookup.
+  // Each table is laid out as (x, y) pairs in permutation order.
+  const createRotation = () => ({ broad: new Float64Array(1024), detail: new Float64Array(1024) });
+  const turn = (gradients: Float64Array, angle: number) => {
+    const cosine = Math.cos(angle),
+      sine = Math.sin(angle);
+    for (let i = 0; i < 512; i++) {
+      const gx = gradientX[permutation[i]],
+        gy = gradientY[permutation[i]];
+      gradients[i * 2] = gx * cosine - gy * sine;
+      gradients[i * 2 + 1] = gx * sine + gy * cosine;
+    }
   };
-  const noise = (x: number, y: number, cosine: number, sine: number) => {
+  const rotate = (rotation: ReturnType<typeof createRotation>, phase: number) => {
+    turn(rotation.broad, 0.3 * Math.sin(phase));
+    turn(rotation.detail, 0.3 * Math.cos(phase));
+  };
+  const noise = (x: number, y: number, gradients: Float64Array) => {
     const ix = Math.floor(x),
       iy = Math.floor(y);
     const fx = x - ix,
-      fy = y - iy;
-    const a = permutation[ix & 255] + (iy & 255);
-    const b = permutation[(ix + 1) & 255] + (iy & 255);
+      fy = y - iy,
+      across = fade(fx);
+    const a = (permutation[ix & 255] + (iy & 255)) * 2;
+    const b = (permutation[(ix + 1) & 255] + (iy & 255)) * 2;
     return lerp(
       lerp(
-        gradient(permutation[a], fx, fy, cosine, sine),
-        gradient(permutation[b], fx - 1, fy, cosine, sine),
-        fade(fx),
+        gradients[a] * fx + gradients[a + 1] * fy,
+        gradients[b] * (fx - 1) + gradients[b + 1] * fy,
+        across,
       ),
       lerp(
-        gradient(permutation[a + 1], fx, fy - 1, cosine, sine),
-        gradient(permutation[b + 1], fx - 1, fy - 1, cosine, sine),
-        fade(fx),
+        gradients[a + 2] * fx + gradients[a + 3] * (fy - 1),
+        gradients[b + 2] * (fx - 1) + gradients[b + 3] * (fy - 1),
+        across,
       ),
       fade(fy),
     );
   };
-  type Rotation = [number, number, number, number];
-  const rotation = (phase: number): Rotation => {
-    const a = 0.3 * Math.sin(phase),
-      b = 0.3 * Math.cos(phase);
-    return [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b)];
-  };
+  const mainRotation = createRotation(),
+    layerRotation = createRotation(),
+    crossRotation = createRotation();
   let previousTime = NaN,
     phase = 0;
-  let mainRotation = rotation(0),
-    layerRotation = rotation(0.7),
-    crossRotation = rotation(-1.3);
   let orbitX = 0,
     orbitY = 0,
     secondX = 0,
     secondY = 0,
     pigmentX = 0,
     pigmentY = 0;
-  const morph = (x: number, y: number, r: Rotation) =>
-    0.96 * noise(x, y, r[0], r[1]) +
-    0.12 * noise(0.8 * x - 0.6 * y + 29, 0.6 * x + 0.8 * y - 17, r[2], r[3]);
+  const morph = (x: number, y: number, { broad, detail }: typeof mainRotation) =>
+    0.96 * noise(x, y, broad) +
+    0.12 * noise(0.8 * x - 0.6 * y + 29, 0.6 * x + 0.8 * y - 17, detail);
   return (x: number, y: number, time: number, distortion: number) => {
     if (time !== previousTime) {
       previousTime = time;
       // Grain Gradient's Drift cadence: a slow closed cycle with continuous velocity.
       phase = ((time + 18) * 0.02) % (Math.PI * 2);
-      mainRotation = rotation(phase);
-      layerRotation = rotation(phase + 0.7);
-      crossRotation = rotation(phase - 1.3);
+      rotate(mainRotation, phase);
+      rotate(layerRotation, phase + 0.7);
+      rotate(crossRotation, phase - 1.3);
       orbitX = Math.cos(phase);
       orbitY = Math.sin(phase);
       secondX = Math.cos(2 * phase);
@@ -416,10 +429,15 @@ export function traceContours(
   const stepX = width / (columns - 1),
     stepY = height / (rows - 1);
   const horizontalCount = (columns - 1) * rows;
-  const spacing = 1 / density;
-  // Reject cells using cached ranges before allocating intersection data.
-  // Most cells cross no contour, especially on broad, smooth terrain.
-  const ranges = new Float32Array((columns - 1) * (rows - 1) * 2);
+  const spacing = 1 / density,
+    range = Math.ceil(density);
+  const levels = Array.from(
+    { length: 2 * range + 1 },
+    (_, index) => (index - range) * spacing + 0.037,
+  );
+  // Sort cells by the levels that cross them, in one scan of the grid. Most
+  // cells cross no contour, especially on broad, smooth terrain.
+  const crossings: number[][] = levels.map(() => []);
   for (let y = 0; y < rows - 1; y++) {
     for (let x = 0; x < columns - 1; x++) {
       const i = y * columns + x;
@@ -427,82 +445,92 @@ export function traceContours(
         b = field[i + 1],
         c = field[i + columns + 1],
         d = field[i + columns];
-      const index = (y * (columns - 1) + x) * 2;
-      ranges[index] = Math.min(a, b, c, d);
-      ranges[index + 1] = Math.max(a, b, c, d);
+      const low = Math.min(a, b, c, d),
+        high = Math.max(a, b, c, d);
+      let index = Math.max(0, Math.floor((low - 0.037) * density) + range);
+      while (levels[index] <= low) index++;
+      for (; levels[index] <= high; index++) crossings[index].push(i);
     }
   }
-  for (let levelIndex = -Math.ceil(density); levelIndex <= Math.ceil(density); levelIndex++) {
-    const level = levelIndex * spacing + 0.037;
-    const nodes = new Map<number, { point: ContourPoint; neighbors: number[] }>();
-    const connect = (a: number, b: number) => {
-      nodes.get(a)!.neighbors.push(b);
-      nodes.get(b)!.neighbors.push(a);
+  // Nodes are the crossed grid edges, numbered in discovery order across all
+  // levels. An edge touches two cells, so a node has at most two neighbors.
+  const nodeAt = new Int32Array(horizontalCount + columns * (rows - 1)).fill(-1);
+  const nodes: ContourPoint[] = [],
+    before: number[] = [],
+    after: number[] = [],
+    visited: boolean[] = [];
+  const connect = (a: number, b: number) => {
+    if (before[a] < 0) before[a] = b;
+    else after[a] = b;
+    if (before[b] < 0) before[b] = a;
+    else after[b] = a;
+  };
+  const crossed = [0, 0, 0, 0];
+  for (let levelIndex = -range; levelIndex <= range; levelIndex++) {
+    const level = levels[levelIndex + range],
+      firstNode = nodes.length;
+    let count = 0;
+    // Follow one cell edge from (x, y) towards (x + dx, y + dy).
+    const cross = (
+      edge: number,
+      from: number,
+      to: number,
+      x: number,
+      y: number,
+      dx: number,
+      dy: number,
+    ) => {
+      if (from >= level === to >= level) return;
+      // Entries left by an earlier level point below this level's first node.
+      if (nodeAt[edge] < firstNode) {
+        const t = (level - from) / (to - from);
+        nodeAt[edge] = nodes.length;
+        nodes.push({ x: (x + dx * t) * stepX, y: (y + dy * t) * stepY });
+        before.push(-1);
+        after.push(-1);
+        visited.push(false);
+      }
+      crossed[count++] = nodeAt[edge];
     };
-    for (let y = 0; y < rows - 1; y++)
-      for (let x = 0; x < columns - 1; x++) {
-        const rangeIndex = (y * (columns - 1) + x) * 2;
-        if (level <= ranges[rangeIndex] || level > ranges[rangeIndex + 1]) continue;
-        const i = y * columns + x;
-        const corners = [field[i], field[i + 1], field[i + columns + 1], field[i + columns]];
-        const ids = [
-          y * (columns - 1) + x,
-          horizontalCount + y * columns + x + 1,
-          (y + 1) * (columns - 1) + x,
-          horizontalCount + y * columns + x,
-        ];
-        const coordinates = [
-          [x, y],
-          [x + 1, y],
-          [x + 1, y + 1],
-          [x, y + 1],
-        ];
-        const crossed: number[] = [];
-        for (let edge = 0; edge < 4; edge++) {
-          const next = (edge + 1) % 4;
-          if (corners[edge] >= level === corners[next] >= level) continue;
-          const id = ids[edge];
-          crossed.push(id);
-          if (!nodes.has(id)) {
-            const t = (level - corners[edge]) / (corners[next] - corners[edge]);
-            nodes.set(id, {
-              point: {
-                x: lerp(coordinates[edge][0], coordinates[next][0], t) * stepX,
-                y: lerp(coordinates[edge][1], coordinates[next][1], t) * stepY,
-              },
-              neighbors: [],
-            });
-          }
-        }
-        if (crossed.length === 2) connect(crossed[0], crossed[1]);
-        else if (crossed.length === 4) {
-          // Asymptotic decider resolves saddle cells without crossing contours.
-          const q =
-            (corners[0] - level) * (corners[2] - level) -
-            (corners[1] - level) * (corners[3] - level);
-          if (q >= 0) {
-            connect(crossed[0], crossed[1]);
-            connect(crossed[2], crossed[3]);
-          } else {
-            connect(crossed[0], crossed[3]);
-            connect(crossed[1], crossed[2]);
-          }
+    for (const i of crossings[levelIndex + range]) {
+      const y = Math.floor(i / columns),
+        x = i - y * columns;
+      const a = field[i],
+        b = field[i + 1],
+        c = field[i + columns + 1],
+        d = field[i + columns];
+      count = 0;
+      cross(i - y, a, b, x, y, 1, 0);
+      cross(horizontalCount + i + 1, b, c, x + 1, y, 0, 1);
+      cross(i - y + columns - 1, c, d, x + 1, y + 1, -1, 0);
+      cross(horizontalCount + i, d, a, x, y + 1, 0, -1);
+      if (count === 2) connect(crossed[0], crossed[1]);
+      else if (count === 4) {
+        // Asymptotic decider resolves saddle cells without crossing contours.
+        const q = (a - level) * (c - level) - (b - level) * (d - level);
+        if (q >= 0) {
+          connect(crossed[0], crossed[1]);
+          connect(crossed[2], crossed[3]);
+        } else {
+          connect(crossed[0], crossed[3]);
+          connect(crossed[1], crossed[2]);
         }
       }
-    const visited = new Set<number>();
+    }
     const walk = (start: number) => {
       const points: ContourPoint[] = [];
-      let id: number | undefined = start;
-      let closed = false;
-      while (id !== undefined && !visited.has(id)) {
-        visited.add(id);
-        const node: { point: ContourPoint; neighbors: number[] } = nodes.get(id)!;
-        points.push(node.point);
-        if (points.length > 2 && node.neighbors.includes(start)) {
+      let node = start,
+        closed = false;
+      while (node >= 0 && !visited[node]) {
+        visited[node] = true;
+        points.push(nodes[node]);
+        const previous = before[node],
+          next = after[node];
+        if (points.length > 2 && (previous === start || next === start)) {
           closed = true;
           break;
         }
-        id = node.neighbors.find((neighbor) => !visited.has(neighbor));
+        node = previous >= 0 && !visited[previous] ? previous : next;
       }
       if (points.length > 2) {
         if (closed) {
@@ -518,8 +546,9 @@ export function traceContours(
       }
     };
     // Start open curves at the viewport boundary before consuming closed loops.
-    for (const [id, node] of nodes) if (node.neighbors.length === 1 && !visited.has(id)) walk(id);
-    for (const id of nodes.keys()) if (!visited.has(id)) walk(id);
+    for (let node = firstNode; node < nodes.length; node++)
+      if (after[node] < 0 && !visited[node]) walk(node);
+    for (let node = firstNode; node < nodes.length; node++) if (!visited[node]) walk(node);
   }
   return contours;
 }

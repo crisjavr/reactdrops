@@ -127,6 +127,8 @@ export const liquidGlassLogoReferenceMark = referenceMark;
 /** Length of the scripted sequence at speed 1, in seconds. */
 export const liquidGlassLogoDuration = 3.3;
 const logoFinishTime = 1.8;
+/** Farthest the plate and the echo around it reach from the center, in plate edges. */
+const plateReach = 0.63;
 
 type Keys = readonly (readonly [number, number])[];
 
@@ -338,6 +340,7 @@ function shadeLogo(canvas: HTMLCanvasElement, radius: number, strength: number) 
   for (let y = 1; y < height - 1; y++) {
     for (let x = 1; x < width - 1; x++) {
       const i = y * width + x;
+      if (!distance[i]) continue;
       distance[i] = Math.min(
         distance[i],
         distance[i - 1] + 1,
@@ -350,6 +353,7 @@ function shadeLogo(canvas: HTMLCanvasElement, radius: number, strength: number) 
   for (let y = height - 2; y > 0; y--) {
     for (let x = width - 2; x > 0; x--) {
       const i = y * width + x;
+      if (!distance[i]) continue;
       distance[i] = Math.min(
         distance[i],
         distance[i + 1] + 1,
@@ -360,6 +364,7 @@ function shadeLogo(canvas: HTMLCanvasElement, radius: number, strength: number) 
     }
   }
   for (let i = 0; i < distance.length; i++) {
+    if (!distance[i]) continue;
     const q = Math.max(0, 1 - distance[i] / radius);
     distance[i] = Math.sqrt(Math.max(0, 1 - q * q)) * radius * 0.4;
   }
@@ -369,7 +374,9 @@ function shadeLogo(canvas: HTMLCanvasElement, radius: number, strength: number) 
       if (!pixels[i * 4 + 3]) continue;
       const nx = (distance[i - 1] - distance[i + 1]) * 0.5;
       const ny = (distance[i - width] - distance[i + width]) * 0.5;
-      const diffuse = Math.max(0, (-nx * 0.45 - ny * 0.6 + 0.8) / Math.hypot(nx, ny, 1));
+      // Flat ink keeps its color.
+      if (!nx && !ny) continue;
+      const diffuse = Math.max(0, (-nx * 0.45 - ny * 0.6 + 0.8) / Math.sqrt(nx * nx + ny * ny + 1));
       const shaded = (0.74 + diffuse * 0.26) / (0.74 + 0.8 * 0.26);
       const light = 1 + (shaded - 1) * strength;
       for (let c = 0; c < 3; c++) pixels[i * 4 + c] *= light;
@@ -615,6 +622,10 @@ export function createLiquidGlassLogoRenderer(
   let height = 1;
   let textBox: [number, number] = [1, 1];
   let textWidth = 0;
+  // Draws the wordmark's texture. Only its own ending shows it, so it waits until then.
+  let drawWordmark: (() => void) | null = null;
+  let tile = parseColor(initial.tileColor);
+  let pageLight = pageLightness(initial.background);
   let loaded = false;
   let disposed = false;
   let rasterKey = '';
@@ -634,6 +645,17 @@ export function createLiquidGlassLogoRenderer(
       width / Math.max(tuning.logoSize * 1.9, tuning.ending === 'wordmark' ? textWidth * 1.22 : 0),
       height / (tuning.logoSize * 1.5),
     );
+  /** Limits drawing to a centered square: its reach in CSS pixels plus a margin in device pixels. */
+  const clipTo = (reach: number, margin = 1) => {
+    const half = Math.ceil((reach * canvas.width) / width + margin);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(
+      Math.floor(canvas.width / 2) - half,
+      Math.floor(canvas.height / 2) - half,
+      2 * half + 1,
+      2 * half + 1,
+    );
+  };
   const draw = () => {
     if (!loaded || disposed) return;
     // While the delay runs nothing shows yet, only what is behind the canvas.
@@ -646,8 +668,10 @@ export function createLiquidGlassLogoRenderer(
     }
     const scale = fit();
     resizeScene();
+    gl.clearColor(0, 0, 0, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFramebuffer);
     gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(program);
     gl.bindVertexArray(quad);
     [logoTexture, textTexture].forEach((value, index) => {
@@ -711,8 +735,7 @@ export function createLiquidGlassLogoRenderer(
     gl.uniform1f(uniform('uArtScale'), artScale);
     // The logo reaches its resting size first, then holds while the glass clears.
     gl.uniform1f(uniform('uSettle'), settle);
-    gl.uniform3fv(uniform('uTile'), parseColor(tuning.tileColor));
-    const pageLight = pageLightness(tuning.background);
+    gl.uniform3fv(uniform('uTile'), tile);
     gl.uniform1f(uniform('uPageLight'), pageLight);
     gl.uniform1f(uniform('uTileEnabled'), tuning.tile ? 1 : 0);
     gl.uniform1f(uniform('uDepth'), tuning.depth);
@@ -725,9 +748,14 @@ export function createLiquidGlassLogoRenderer(
     gl.uniform1f(uniform('uDropSize'), tuning.dropSize);
     gl.uniform1f(uniform('uDropStrength'), tuning.dropStrength);
     gl.uniform1f(uniform('uDecay'), tuning.decay);
+    // Until the wordmark appears, everything outside the plate and its echo is empty.
+    const plateOnly = tuning.ending === 'logo' || t < 1.46;
+    if (plateOnly) clipTo(plateReach * unitPx);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     // A mip pyramid supplies soft light at several scales without a costly blur kernel.
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(composite);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, sceneTexture);
@@ -746,7 +774,11 @@ export function createLiquidGlassLogoRenderer(
         ? Math.max(0, Math.min(1, (sequenceTime - 1.05) / (logoFinishTime - 1.05)))
         : Math.max(0, Math.min(1, (sequenceTime - 2.8) / (liquidGlassLogoDuration - 2.8))),
     );
+    // The glow reads the pyramid up to this level, so it spreads a few of its texels.
+    const glowTexel = 2 ** Math.ceil(5.4 + Math.log2(Math.max(canvas.width / width, 0.5)));
+    if (plateOnly) clipTo(plateReach * unitPx, 3 * glowTexel);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.SCISSOR_TEST);
   };
 
   const raster = async () => {
@@ -791,11 +823,16 @@ export function createLiquidGlassLogoRenderer(
     const logoRaster =
       logoCache?.key === logoKey ? logoCache.raster : rasterLogo(logo, options, dpr);
     logoCache = { key: logoKey, raster: logoRaster };
-    const textRaster = rasterText(markSource ? markImage : null, options, dpr);
     upload(logoTexture, logoRaster.canvas);
-    upload(textTexture, textRaster.canvas);
-    textBox = textRaster.box;
-    textWidth = textRaster.contentWidth;
+    const density = dpr;
+    drawWordmark = () => {
+      drawWordmark = null;
+      const textRaster = rasterText(markSource ? markImage : null, options, density);
+      upload(textTexture, textRaster.canvas);
+      textBox = textRaster.box;
+      textWidth = textRaster.contentWidth;
+    };
+    if (tuning.ending === 'wordmark') drawWordmark();
     if (!loaded) {
       loaded = true;
       last = 0;
@@ -866,6 +903,9 @@ export function createLiquidGlassLogoRenderer(
     update(next) {
       const wasPlaying = playing;
       tuning = next;
+      tile = parseColor(next.tileColor);
+      pageLight = pageLightness(next.background);
+      if (next.ending === 'wordmark') drawWordmark?.();
       playing = !next.paused;
       if (!wasPlaying && playing) last = 0;
       resize();
@@ -894,6 +934,7 @@ export function createLiquidGlassLogoRenderer(
     dispose() {
       disposed = true;
       logoCache = null;
+      drawWordmark = null;
       cancelAnimationFrame(frame);
       resizeObserver.disconnect();
       visibility.disconnect();

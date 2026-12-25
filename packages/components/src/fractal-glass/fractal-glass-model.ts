@@ -233,16 +233,18 @@ export function fractalGlassRefractionMean(
   const thickness = stripeWidth * 0.42 * settings.relief * amount;
   const profileScale = Math.sqrt(1.035) - Math.sqrt(0.035);
   const eta = 1 / 1.46;
+  // The smoothing of each groove harmonic is the same at every sample.
+  const decay: number[] = [];
+  if (settings.mode === 'default')
+    for (let k = 1; k <= 12; k++)
+      decay.push(Math.exp(-2 * Math.PI * Math.PI * k * k * sigma * sigma));
   for (let i = 0; i < samples; i++) {
     const phase = (i + 0.5) / samples;
     let displacement: number;
     if (settings.mode === 'default') {
       let slope = 1;
-      for (let k = 1; k <= 12; k++)
-        slope -=
-          2 *
-          Math.cos(2 * Math.PI * k * phase) *
-          Math.exp(-2 * Math.PI * Math.PI * k * k * sigma * sigma);
+      for (let k = 1; k <= decay.length; k++)
+        slope -= 2 * Math.cos(2 * Math.PI * k * phase) * decay[k - 1];
       displacement = (Math.max(-6, Math.min(2, slope)) * settings.distortion * 2 * amount) / 1080;
     } else {
       const across = phase * 2 - 1;

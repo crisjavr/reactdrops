@@ -247,8 +247,11 @@ export function ChromaticSurface({
       !motion.matches &&
       ((!settings.current.paused && settings.current.speed !== 0) ||
         Math.abs(hoverTarget - hover) > 0.001);
-    const draw = () => {
-      if (!program || lost) return;
+    // Settings, colors and size stay fixed between refreshes, so a frame only
+    // uploads what moves: time and hover.
+    let stale = true;
+    const uploadSettings = () => {
+      stale = false;
       const s = settings.current;
       const gridX = Math.round(finite(s.columns, 1, 1, 24));
       const gridY = Math.round(finite(s.rows, 1, 1, 24));
@@ -260,10 +263,7 @@ export function ChromaticSurface({
         uniforms.gap,
         finite(s.gap, 0, 0, Math.max(0, Math.min(width / gridX, height / gridY) - 4)),
       );
-      gl.uniform1f(uniforms.time, elapsed);
-      gl.uniform1f(uniforms.hover, button?.disabled || s.hoverEffect === 'none' ? 0 : hover);
       gl.uniform1f(uniforms.hoverEffect, Math.max(0, chromaticHoverEffects.indexOf(s.hoverEffect)));
-      gl.uniform2f(uniforms.hoverPosition, ...hoverPosition);
       gl.uniform1f(uniforms.phase, finite(s.phase, 0, -1000, 1000));
       gl.uniform1f(uniforms.feather, finite(s.feather, 95, 0, 100));
       const projectionScale = finite(s.projectionScale, 174, 90, 179.5);
@@ -287,6 +287,16 @@ export function ChromaticSurface({
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.uniform1i(uniforms.field, 0);
+    };
+    const draw = () => {
+      if (!program || lost) return;
+      if (stale) uploadSettings();
+      gl.uniform1f(uniforms.time, elapsed);
+      gl.uniform1f(
+        uniforms.hover,
+        button?.disabled || settings.current.hoverEffect === 'none' ? 0 : hover,
+      );
+      gl.uniform2f(uniforms.hoverPosition, hoverPosition[0], hoverPosition[1]);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     };
     const tick = (now: number) => {
@@ -361,6 +371,7 @@ export function ChromaticSurface({
       cancelAnimationFrame(frame);
       frame = 0;
       previous = 0;
+      stale = true;
       syncHover();
       draw();
       if (canAnimate()) frame = requestAnimationFrame(tick);
@@ -370,8 +381,11 @@ export function ChromaticSurface({
       width = Math.max(1, canvas.clientWidth);
       height = Math.max(1, canvas.clientHeight);
       const dpr = Math.min(devicePixelRatio || 1, 2, Math.sqrt(1500000 / (width * height)));
-      canvas.width = Math.max(1, Math.round(width * dpr));
-      canvas.height = Math.max(1, Math.round(height * dpr));
+      const pixelWidth = Math.max(1, Math.round(width * dpr));
+      const pixelHeight = Math.max(1, Math.round(height * dpr));
+      // Assigning a size reallocates the drawing buffer even when it is unchanged.
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
       refresh();
     };
     const onLost = (event: Event) => {
@@ -406,7 +420,6 @@ export function ChromaticSurface({
         gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MIN_FILTER, gl!.LINEAR_MIPMAP_LINEAR);
       }
       canvas.dataset.renderer = 'webgl';
-      refresh();
     }
     initialize();
     button?.addEventListener('pointerenter', onEnter);

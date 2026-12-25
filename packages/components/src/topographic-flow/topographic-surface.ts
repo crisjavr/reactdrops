@@ -258,11 +258,20 @@ function createCutAtlas(
     }
   const layerLevels = [...groups.keys()];
   const layers = Math.max(1, layerLevels.length),
-    area = columns * rows;
+    area = columns * rows,
+    // A one-cell border keeps every neighbor lookup inside the owner grid.
+    stride = columns + 2;
   const data = new Uint8Array(area * layers * 2);
   for (let layer = 0; layer < layerLevels.length; layer++) {
-    const owners = new Int32Array(area).fill(-1);
-    const seeds: { x: number; y: number; cosine: number; sine: number }[] = [];
+    // Material samples along the curves: grid position and phase as stored
+    // bytes. Seed 0 is the empty cell, infinitely far from everything.
+    const owners = new Int32Array(stride * (rows + 2));
+    const seedX = [Infinity],
+      seedY = [0],
+      cosines = [255],
+      sines = [128];
+    const distanceTo = (seed: number, x: number, y: number) =>
+      (seedX[seed] - x) ** 2 + (seedY[seed] - y) ** 2;
     for (const curve of groups.get(layerLevels[layer])!) {
       let arc = 0;
       const edges = curve.points.length - (curve.closed ? 0 : 1);
@@ -276,18 +285,15 @@ function createCutAtlas(
             x = ((a.x + (b.x - a.x) * t) / width) * (columns - 1),
             y = ((a.y + (b.y - a.y) * t) / height) * (rows - 1);
           const phase = ((arc + length * t) / period) * Math.PI * 2;
-          const id = seeds.length;
-          seeds.push({ x, y, cosine: Math.cos(phase), sine: Math.sin(phase) });
+          const id = seedX.length;
+          seedX.push(x);
+          seedY.push(y);
+          cosines.push(Math.round((Math.cos(phase) * 0.5 + 0.5) * 255));
+          sines.push(Math.round((Math.sin(phase) * 0.5 + 0.5) * 255));
           const px = Math.max(0, Math.min(columns - 1, Math.round(x))),
             py = Math.max(0, Math.min(rows - 1, Math.round(y))),
-            cell = py * columns + px;
-          const previous = owners[cell];
-          if (
-            previous < 0 ||
-            (seeds[previous].x - px) ** 2 + (seeds[previous].y - py) ** 2 >
-              (x - px) ** 2 + (y - py) ** 2
-          )
-            owners[cell] = id;
+            cell = (py + 1) * stride + px + 1;
+          if (distanceTo(owners[cell], px, py) > distanceTo(id, px, py)) owners[cell] = id;
         }
         arc += length;
       }
@@ -295,37 +301,46 @@ function createCutAtlas(
     // Two Euclidean nearest-seed sweeps extend each cut into the surrounding
     // slope. Complex phase storage interpolates safely across arclength wraps.
     for (let pass = 0; pass < 2; pass++)
-      for (const forward of [true, false]) {
-        for (let step = 0; step < area; step++) {
-          const cell = forward ? step : area - 1 - step,
-            x = cell % columns,
-            y = Math.floor(cell / columns);
-          let best = owners[cell],
-            distance = best < 0 ? Infinity : (seeds[best].x - x) ** 2 + (seeds[best].y - y) ** 2;
-          const direction = forward ? -1 : 1;
-          for (let neighbor = 0; neighbor < 4; neighbor++) {
-            const dx = neighbor === 1 ? 0 : neighbor === 3 ? -direction : direction;
-            const dy = neighbor === 0 ? 0 : direction;
-            const nx = x + dx,
-              ny = y + dy;
-            if (nx < 0 || nx >= columns || ny < 0 || ny >= rows) continue;
-            const candidate = owners[ny * columns + nx];
-            if (candidate < 0) continue;
-            const seed = seeds[candidate],
-              next = (seed.x - x) ** 2 + (seed.y - y) ** 2;
+      for (const direction of [-1, 1])
+        for (let row = 0; row < rows; row++) {
+          const y = direction < 0 ? row : rows - 1 - row;
+          for (let column = 0; column < columns; column++) {
+            const x = direction < 0 ? column : columns - 1 - column,
+              cell = (y + 1) * stride + x + 1,
+              // The four neighbors this sweep has already settled.
+              above = cell + direction * stride,
+              a = owners[cell + direction],
+              b = owners[above],
+              c = owners[above + direction],
+              d = owners[above - direction];
+            let best = owners[cell],
+              distance = distanceTo(best, x, y),
+              next = distanceTo(a, x, y);
             if (next < distance) {
-              best = candidate;
+              best = a;
               distance = next;
             }
+            next = distanceTo(b, x, y);
+            if (next < distance) {
+              best = b;
+              distance = next;
+            }
+            next = distanceTo(c, x, y);
+            if (next < distance) {
+              best = c;
+              distance = next;
+            }
+            if (distanceTo(d, x, y) < distance) best = d;
+            owners[cell] = best;
           }
-          owners[cell] = best;
         }
+    for (let y = 0; y < rows; y++)
+      for (let x = 0; x < columns; x++) {
+        const seed = owners[(y + 1) * stride + x + 1],
+          texel = (layer * area + y * columns + x) * 2;
+        data[texel] = cosines[seed];
+        data[texel + 1] = sines[seed];
       }
-    for (let cell = 0; cell < area; cell++) {
-      const seed = seeds[owners[cell]];
-      data[(layer * area + cell) * 2] = seed ? Math.round((seed.cosine * 0.5 + 0.5) * 255) : 255;
-      data[(layer * area + cell) * 2 + 1] = seed ? Math.round((seed.sine * 0.5 + 0.5) * 255) : 128;
-    }
   }
   return { columns, rows, layers, layerLevels, data };
 }
@@ -360,7 +375,9 @@ export function createTopographicSurface(
   let visible = true,
     destroyed = false,
     lost = false;
-  let curves: Contour[] = [];
+  // Contours of the current height field, traced only when a style has cuts.
+  let field: Float32Array | null = null,
+    curves: Contour[] | null = null;
   let spanX = 1,
     spanY = 1,
     margin = 0;
@@ -406,6 +423,8 @@ export function createTopographicSurface(
   };
   let shaders: WebGLShader[] = [];
   let locations: Record<string, WebGLUniformLocation | null> = {};
+  // Set when the config, size or program changed since the last flat upload.
+  let settingsDirty = true;
   const media = matchMedia('(prefers-reduced-motion: reduce)');
   // Pointer hover: the hill eases toward the pointer and
   // fades in and out, independent of the flow's own clock and pause state.
@@ -511,6 +530,10 @@ export function createTopographicSurface(
     host.append(probe);
     const css = probe.style.color ? getComputedStyle(probe).color : fallback;
     probe.remove();
+    // Opaque sRGB colors compute to plain bytes. Only alpha and other color
+    // spaces need a canvas, whose readback stalls on the GPU.
+    const bytes = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(css);
+    if (bytes) return [Number(bytes[1]) / 255, Number(bytes[2]) / 255, Number(bytes[3]) / 255];
     const pixel = document.createElement('canvas');
     pixel.width = pixel.height = 1;
     const context = pixel.getContext('2d');
@@ -555,6 +578,7 @@ export function createTopographicSurface(
     gl.deleteTexture(cutTexture);
   };
   const initialize = () => {
+    settingsDirty = true;
     buffer = gl.createBuffer();
     heightTexture = gl.createTexture();
     if (!buffer || !heightTexture) throw new Error('Topographic surface resources unavailable');
@@ -630,9 +654,12 @@ export function createTopographicSurface(
     grainCache = createTopographicGrain(gl, vertex, buffer);
   };
   const cuts = () => {
-    if (threeDimensional) return;
+    if (!field) return;
+    const density = finite(config.density, 2, 20, 5);
+    if (config.lineStyle !== 'solid')
+      curves ??= traceContours(field, gridColumns, gridRows, spanX, spanY, density);
     const atlas = createCutAtlas(
-      curves,
+      curves ?? [],
       spanX,
       spanY,
       finite(config.dashLength, 1, 50, 7) + finite(config.dashGap, 1, 50, 8),
@@ -657,7 +684,7 @@ export function createTopographicSurface(
       atlas.data,
     );
     const levels = new Int32Array(41).fill(-1),
-      offset = Math.ceil(finite(config.density, 2, 20, 5));
+      offset = Math.ceil(density);
     atlas.layerLevels.forEach((level, layer) => {
       levels[level + offset] = layer;
     });
@@ -667,7 +694,6 @@ export function createTopographicSurface(
   const rebuild = () => {
     if (!threeDimensional) gl.useProgram(program);
     const scale = finite(config.scale, 80, 1200, 480),
-      density = finite(config.density, 2, 20, 5),
       distortion = finite(config.distortion, 0, 3, 2.4);
     // Bound actual visible camera rays across all supported camera settings.
     // The seeded unit-gradient field, morph modes and terrace quantization
@@ -705,31 +731,56 @@ export function createTopographicSurface(
       terrainFrame.extent = [spanX, spanY];
       terrainFrame.margin = margin;
     }
-    const field = threeDimensional ? null : new Float32Array(columns * rows),
+    const altitudes = threeDimensional ? null : new Float32Array(columns * rows),
       data = new Float32Array(columns * rows * 4),
       sample = createElevationField(config.seed);
     const seed = ((((Math.round(config.seed) * 0.61803398875) % 1) + 1) % 1) * Math.PI * 2;
     const amount = 0.13 + 0.02 * distortion;
-    for (let y = 0; y < rows; y++)
+    // Stationary scalar height modes. The texture coordinates never move:
+    // altitude changes locally, including summit and saddle heights. The modes
+    // are, with s = seed:
+    //   0.8 sin(0.85x - 0.4y + s) cos(0.7y + 0.6s)
+    //   1.15 cos(0.65x + 0.8y + 0.8s) sin(0.9y - 0.35x + s + 1.1)
+    // Angle addition separates x from y, so trigonometry runs once per column
+    // and once per row instead of four times per texel.
+    const columnModes = Array.from({ length: columns }, (_, x) => {
+      const px = ((x / (columns - 1)) * spanX - margin) / scale;
+      return {
+        px,
+        sinA: Math.sin(0.85 * px + seed),
+        cosA: Math.cos(0.85 * px + seed),
+        sinB: Math.sin(0.65 * px),
+        cosB: Math.cos(0.65 * px),
+        sinC: Math.sin(0.35 * px),
+        cosC: Math.cos(0.35 * px),
+      };
+    });
+    for (let y = 0; y < rows; y++) {
+      const py = ((y / (rows - 1)) * spanY - margin) / scale;
+      const sinA = Math.sin(0.4 * py),
+        cosA = Math.cos(0.4 * py),
+        sinB = Math.sin(0.8 * py + seed * 0.8),
+        cosB = Math.cos(0.8 * py + seed * 0.8),
+        sinC = Math.sin(0.9 * py + seed + 1.1),
+        cosC = Math.cos(0.9 * py + seed + 1.1),
+        fade = Math.cos(0.7 * py + seed * 0.6);
       for (let x = 0; x < columns; x++) {
-        const px = ((x / (columns - 1)) * spanX - margin) / scale,
-          py = ((y / (rows - 1)) * spanY - margin) / scale,
+        const column = columnModes[x],
           index = y * columns + x;
-        const altitude = sample(px, py, 0, distortion);
-        if (field) field[index] = altitude;
+        const altitude = sample(column.px, py, 0, distortion);
+        if (altitudes) altitudes[index] = altitude;
         data[index * 4] = altitude;
-        // Stationary scalar height modes. The texture coordinates never move:
-        // altitude changes locally, including summit and saddle heights.
-        data[index * 4 + 1] =
-          amount * 0.8 * Math.sin(0.85 * px - 0.4 * py + seed) * Math.cos(0.7 * py + seed * 0.6);
+        data[index * 4 + 1] = amount * 0.8 * (column.sinA * cosA - column.cosA * sinA) * fade;
         data[index * 4 + 2] =
           amount *
           1.15 *
-          Math.cos(0.65 * px + 0.8 * py + seed * 0.8) *
-          Math.sin(0.9 * py - 0.35 * px + seed + 1.1);
+          (column.cosB * cosB - column.sinB * sinB) *
+          (sinC * column.cosC - cosC * column.sinC);
         data[index * 4 + 3] = 1;
       }
-    curves = field ? traceContours(field, columns, rows, spanX, spanY, density) : [];
+    }
+    field = altitudes;
+    curves = null;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, heightTexture);
     const filter = threeDimensional ? gl.NEAREST : gl.LINEAR;
@@ -823,18 +874,32 @@ export function createTopographicSurface(
       present();
       return;
     }
-    gl.useProgram(program);
-    gl.uniform2f(locations.uCanvasSize, canvas.width, canvas.height);
-    gl.uniform1f(locations.uGrainAmount, grain);
-    gl.viewport(0, 0, canvas.width, canvas.height);
+    if (settingsDirty) {
+      settingsDirty = false;
+      gl.useProgram(program);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform2f(locations.uCanvasSize, canvas.width, canvas.height);
+      gl.uniform1f(locations.uGrainAmount, grain);
+      gl.uniform1f(locations.uRatio, ratio);
+      gl.uniform1f(locations.uDensity, finite(config.density, 2, 20, 5));
+      gl.uniform1f(locations.uWidth, finite(config.lineWidth, 0.25, 5, 1));
+      gl.uniform1f(locations.uOpacity, finite(config.opacity, 0, 1, 1));
+      gl.uniform1f(locations.uDashLength, finite(config.dashLength, 1, 50, 7));
+      gl.uniform1f(locations.uDashGap, finite(config.dashGap, 1, 50, 8));
+      gl.uniform1i(
+        locations.uStyle,
+        config.lineStyle === 'dashed' ? 2 : config.lineStyle === 'mixed' ? 1 : 0,
+      );
+      gl.uniform3fv(locations.uLineColor, line);
+      gl.uniform3fv(locations.uAccentColor, accent);
+      gl.uniform1i(locations.uGradientEnabled, gradientColors.count >= 2 ? 1 : 0);
+      gl.uniform1i(locations.uGradientStops, gradientColors.count);
+      gl.uniform1f(locations.uGradientDiffusion, finite(config.gradientDiffusion ?? 0, 0, 1, 0));
+      if (gradientColors.count >= 2)
+        gl.uniform3fv(locations['uGradientColors[0]'], gradientColors.data);
+    }
     gl.uniform1f(locations.uCosine, Math.cos(phase) - 1);
     gl.uniform1f(locations.uSine, Math.sin(phase));
-    gl.uniform1f(locations.uRatio, ratio);
-    gl.uniform1f(locations.uDensity, finite(config.density, 2, 20, 5));
-    gl.uniform1f(locations.uWidth, finite(config.lineWidth, 0.25, 5, 1));
-    gl.uniform1f(locations.uOpacity, finite(config.opacity, 0, 1, 1));
-    gl.uniform1f(locations.uDashLength, finite(config.dashLength, 1, 50, 7));
-    gl.uniform1f(locations.uDashGap, finite(config.dashGap, 1, 50, 8));
     const stampCount = packStamps();
     gl.uniform1i(locations.uStampCount, stampCount);
     if (stampCount) {
@@ -851,17 +916,6 @@ export function createTopographicSurface(
         dragScale = Math.min(1, (radius * 0.8) / Math.max(1e-6, Math.hypot(dragX, dragY)));
       gl.uniform2f(locations.uPointerDrag, dragX * dragScale, dragY * dragScale);
     }
-    gl.uniform1i(
-      locations.uStyle,
-      config.lineStyle === 'dashed' ? 2 : config.lineStyle === 'mixed' ? 1 : 0,
-    );
-    gl.uniform3fv(locations.uLineColor, line);
-    gl.uniform3fv(locations.uAccentColor, accent);
-    gl.uniform1i(locations.uGradientEnabled, gradientColors.count >= 2 ? 1 : 0);
-    gl.uniform1i(locations.uGradientStops, gradientColors.count);
-    gl.uniform1f(locations.uGradientDiffusion, finite(config.gradientDiffusion ?? 0, 0, 1, 0));
-    if (gradientColors.count >= 2)
-      gl.uniform3fv(locations['uGradientColors[0]'], gradientColors.data);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     present();
   };
@@ -959,7 +1013,6 @@ export function createTopographicSurface(
       if (presentation) [pixelsWide, pixelsHigh] = presentation;
     }
     if (
-      threeDimensional &&
       !changed &&
       ratio === previousRatio &&
       canvas.width === pixelsWide &&
@@ -969,8 +1022,9 @@ export function createTopographicSurface(
       sync();
       return;
     }
-    if (!threeDimensional || canvas.width !== pixelsWide) canvas.width = pixelsWide;
-    if (!threeDimensional || canvas.height !== pixelsHigh) canvas.height = pixelsHigh;
+    if (canvas.width !== pixelsWide) canvas.width = pixelsWide;
+    if (canvas.height !== pixelsHigh) canvas.height = pixelsHigh;
+    settingsDirty = true;
     if (width && height && !lost) {
       if (changed || gridColumns <= 1) rebuild();
       draw();
@@ -1035,27 +1089,21 @@ export function createTopographicSurface(
       const geometry =
         next.seed !== config.seed ||
         next.scale !== config.scale ||
-        (next.density !== config.density && !surfaceFactory) ||
         next.distortion !== config.distortion;
+      // Density only moves the contour levels over the same height field.
+      if (next.density !== config.density) curves = null;
       const pattern =
+        next.density !== config.density ||
         next.lineStyle !== config.lineStyle ||
         next.dashLength !== config.dashLength ||
         next.dashGap !== config.dashGap;
       config = next;
-      if (
-        !threeDimensional ||
-        config.lineColor !== previous.lineColor ||
-        !literalColor(config.lineColor)
-      )
+      settingsDirty = true;
+      if (config.lineColor !== previous.lineColor || !literalColor(config.lineColor))
         line = color(config.lineColor, '#000000');
-      if (
-        !threeDimensional ||
-        config.accentColor !== previous.accentColor ||
-        !literalColor(config.accentColor)
-      )
+      if (config.accentColor !== previous.accentColor || !literalColor(config.accentColor))
         accent = color(config.accentColor, '#000000');
       if (
-        !threeDimensional ||
         config.surfaceColor !== previous.surfaceColor ||
         !literalColor(config.surfaceColor ?? '#f4f3f0')
       )
@@ -1066,7 +1114,6 @@ export function createTopographicSurface(
       )
         shadow = config.shadowColor === undefined ? null : color(config.shadowColor, '#000000');
       if (
-        !threeDimensional ||
         config.backgroundColor !== previous.backgroundColor ||
         !literalColor(config.backgroundColor)
       )
@@ -1074,8 +1121,7 @@ export function createTopographicSurface(
           config.backgroundColor ?? getComputedStyle(host).backgroundColor,
           '#ffffff',
         );
-      if (!threeDimensional || !unchangedGradient(config, previous))
-        gradientColors = resolveGradient();
+      if (!unchangedGradient(config, previous)) gradientColors = resolveGradient();
       if (!lost) {
         if (!threeDimensional) gl.useProgram(program);
         if (geometry) rebuild();
@@ -1106,7 +1152,7 @@ export function createTopographicSurface(
       host.removeEventListener('pointerleave', onLeave);
       host.removeEventListener('pointercancel', onLeave);
       release();
-      curves = [];
+      field = curves = null;
       canvas.width = canvas.height = 1;
     },
   };

@@ -892,18 +892,19 @@ export function createRefractedRenderer(
       let glyphTop = height;
       let glyphBottom = -1;
       for (let y = 0; y < height; y++) {
-        for (let localX = 0; localX < glyphWidth; localX++) {
-          if (glyph[(y * glyphWidth + localX) * 4 + 3] === 0) continue;
-          const x = glyphStart + localX;
-          if (first[y] < 0) first[y] = x;
-          last[y] = x;
-          glyphLeft = Math.min(glyphLeft, x);
-          glyphRight = Math.max(glyphRight, x);
-        }
-        if (first[y] >= 0) {
-          glyphTop = Math.min(glyphTop, y);
-          glyphBottom = y;
-        }
+        const row = y * glyphWidth * 4 + 3;
+        const rowEnd = row + glyphWidth * 4;
+        let start = row;
+        while (start < rowEnd && glyph[start] === 0) start += 4;
+        if (start === rowEnd) continue;
+        let end = rowEnd - 4;
+        while (glyph[end] === 0) end -= 4;
+        first[y] = glyphStart + (start - row) / 4;
+        last[y] = glyphStart + (end - row) / 4;
+        glyphLeft = Math.min(glyphLeft, first[y]);
+        glyphRight = Math.max(glyphRight, last[y]);
+        glyphTop = Math.min(glyphTop, y);
+        glyphBottom = y;
       }
       nextGlyphBounds.push({
         left: glyphLeft,
@@ -911,6 +912,8 @@ export function createRefractedRenderer(
         top: glyphTop,
         bottom: glyphBottom,
       });
+      const glyphPosition = Math.round((index / Math.max(1, letters.length - 1)) * 255);
+      const glyphSpan = Math.max(1, glyphRight - glyphLeft);
       for (let y = 0; y < height; y++) {
         if (first[y] < 0) continue;
         let left = 0;
@@ -926,18 +929,18 @@ export function createRefractedRenderer(
         }
         left /= weightSum;
         right /= weightSum;
-        for (let x = first[y]; x <= last[y]; x++) {
-          const offset = (y * width + x) * 4;
-          const alpha = glyph[(y * glyphWidth + x - glyphStart) * 4 + 3];
+        const end = last[y];
+        let offset = (y * width + first[y]) * 4;
+        let source = (y * glyphWidth + first[y] - glyphStart) * 4 + 3;
+        for (let x = first[y]; x <= end; x++, offset += 4, source += 4) {
+          const alpha = glyph[source];
           if (alpha <= data[offset + 3]) continue;
           data[offset] = Math.min(255, Math.round(Math.max(0, x - left) * distanceScale));
           data[offset + 1] = Math.min(255, Math.round(Math.max(0, right - x) * distanceScale));
-          data[offset + 2] = Math.round((index / Math.max(1, letters.length - 1)) * 255);
+          data[offset + 2] = glyphPosition;
           data[offset + 3] = alpha;
           flowMarkers[y * width + x] = openContour
-            ? Math.round(
-                alpha * (0.5 + (0.5 * (x - glyphLeft)) / Math.max(1, glyphRight - glyphLeft)),
-              )
+            ? Math.round(alpha * (0.5 + (0.5 * (x - glyphLeft)) / glyphSpan))
             : uprightStem
               ? Math.round(alpha * 0.28)
               : 0;
@@ -957,11 +960,11 @@ export function createRefractedRenderer(
     // image for the glow texture. Its original RGB channels are unused.
     const glowPixels = glowCtx.getImageData(0, 0, width, height);
     const glowData = glowPixels.data;
-    for (let index = 0; index < width * height; index++) {
-      glowData[index * 4] = glowData[index * 4 + 3];
-      glowData[index * 4 + 1] = exterior[index] * 255;
-      glowData[index * 4 + 2] = flowMarkers[index];
-      glowData[index * 4 + 3] = 255;
+    for (let index = 0, offset = 0; index < exterior.length; index++, offset += 4) {
+      glowData[offset] = glowData[offset + 3];
+      glowData[offset + 1] = exterior[index] * 255;
+      glowData[offset + 2] = flowMarkers[index];
+      glowData[offset + 3] = 255;
     }
     glowCtx.filter = 'none';
     glowCtx.putImageData(glowPixels, 0, 0);

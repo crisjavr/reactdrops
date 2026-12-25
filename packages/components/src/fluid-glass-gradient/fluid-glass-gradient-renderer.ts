@@ -476,6 +476,13 @@ export function createFlowEngine(
   function parseColor(value: string) {
     const cached = colorCache.get(value);
     if (cached) return cached;
+    // The first 2D canvas draw takes several milliseconds; plain hex does not need it.
+    if (/^#[\da-f]{6}$/i.test(value)) {
+      const hex = Number.parseInt(value.slice(1), 16);
+      const rgb = [(hex >> 16) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
+      colorCache.set(value, rgb);
+      return rgb;
+    }
     if (!colorContext) return [1, 1, 1];
 
     colorContext.clearRect(0, 0, 1, 1);

@@ -59,24 +59,33 @@ function noiseVolume() {
     }
   }
   const volume = new Uint8Array(size ** 3);
+  // Along a row only x changes, so the four gradients around it at each x of
+  // the lattice blend once per row into a line: slope * x offset + level.
+  const slopes = new Float64Array(period);
+  const levels = new Float64Array(period);
   let index = 0;
   for (let k = 0; k < size; k++)
-    for (let j = 0; j < size; j++)
-      for (let i = 0; i < size; i++) {
-        let value = 0;
-        for (let corner = 0; corner < 8; corner++) {
-          const x = i * 2 + (corner & 1);
-          const y = j * 2 + ((corner >> 1) & 1);
-          const z = k * 2 + ((corner >> 2) & 1);
-          const g = 3 * (cells[x] + period * (cells[y] + period * cells[z]));
-          const dot =
-            gradients[g] * offsets[x] +
-            gradients[g + 1] * offsets[y] +
-            gradients[g + 2] * offsets[z];
-          value += dot * (weights[x] * weights[y] * weights[z]);
+    for (let j = 0; j < size; j++) {
+      slopes.fill(0);
+      levels.fill(0);
+      for (let corner = 0; corner < 4; corner++) {
+        const y = j * 2 + (corner & 1);
+        const z = k * 2 + (corner >> 1);
+        const weight = weights[y] * weights[z];
+        for (let cell = 0; cell < period; cell++) {
+          const g = 3 * (cell + period * (cells[y] + period * cells[z]));
+          slopes[cell] += gradients[g] * weight;
+          levels[cell] += (gradients[g + 1] * offsets[y] + gradients[g + 2] * offsets[z]) * weight;
         }
+      }
+      for (let near = 0; near < size * 2; near += 2) {
+        const far = near + 1;
+        const value =
+          (slopes[cells[near]] * offsets[near] + levels[cells[near]]) * weights[near] +
+          (slopes[cells[far]] * offsets[far] + levels[cells[far]]) * weights[far];
         volume[index++] = Math.round(Math.min(1, Math.max(0, 0.5 + 0.5 * value * 1.6)) * 255);
       }
+    }
   return volume;
 }
 

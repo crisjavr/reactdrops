@@ -61,29 +61,34 @@ function restPose(index: number, count: number, options: FanOptions): FanPose {
   };
 }
 
-// Allocation-free polygon scratch for the clearance test.
-const leftX = new Float64Array(4),
-  leftY = new Float64Array(4),
-  rightX = new Float64Array(4),
-  rightY = new Float64Array(4);
 const signs = [
   [-1, -1],
   [1, -1],
   [1, 1],
   [-1, 1],
 ];
-function corners(pose: FanPose, width: number, height: number, xs: Float64Array, ys: Float64Array) {
+interface Quad {
+  xs: number[];
+  ys: number[];
+  top: number;
+  bottom: number;
+}
+/** Outline of a card, with its vertical extent. */
+function quad(pose: FanPose, width: number, height: number): Quad {
   const cos = Math.cos(pose.rotation * radians),
     sin = Math.sin(pose.rotation * radians);
-  for (let k = 0; k < 4; k++) {
-    const dx = (signs[k][0] * width) / 2,
-      dy = (signs[k][1] * height) / 2;
-    xs[k] = pose.x + dx * cos - dy * sin;
-    ys[k] = pose.y + dx * sin + dy * cos;
+  const xs: number[] = [],
+    ys: number[] = [];
+  for (const [signX, signY] of signs) {
+    const dx = (signX * width) / 2,
+      dy = (signY * height) / 2;
+    xs.push(pose.x + dx * cos - dy * sin);
+    ys.push(pose.y + dx * sin + dy * cos);
   }
+  return { xs, ys, top: Math.min(...ys), bottom: Math.max(...ys) };
 }
 /** Rightmost (side 1) or leftmost (side -1) point of a quad on the line y. */
-function edgeAt(xs: Float64Array, ys: Float64Array, y: number, side: number) {
+function edgeAt({ xs, ys }: Quad, y: number, side: number) {
   let best = side > 0 ? -Infinity : Infinity;
   for (let k = 0; k < 4; k++) {
     const j = (k + 1) & 3;
@@ -98,28 +103,22 @@ function edgeAt(xs: Float64Array, ys: Float64Array, y: number, side: number) {
 /**
  * How far the `right` card overlaps into the `left` card horizontally, over
  * every height where both exist (negative when they are already apart).
- * Both edges are piecewise linear in y, so checking the vertex heights and
- * the shared top and bottom is exact.
+ * Both edges are piecewise linear in y, so checking the vertex heights (the
+ * shared top and bottom are two of them) is exact.
  */
-function overlapWidth(left: FanPose, right: FanPose, width: number, height: number) {
-  corners(left, width, height, leftX, leftY);
-  corners(right, width, height, rightX, rightY);
-  const top = Math.max(Math.min(...leftY), Math.min(...rightY));
-  const bottom = Math.min(Math.max(...leftY), Math.max(...rightY));
+function overlapWidth(left: Quad, right: Quad) {
+  const top = Math.max(left.top, right.top);
+  const bottom = Math.min(left.bottom, right.bottom);
   if (top >= bottom) return -Infinity;
   let overlap = -Infinity;
   const check = (y: number) => {
     if (y < top || y > bottom) return;
-    const a = edgeAt(leftX, leftY, y, 1),
-      b = edgeAt(rightX, rightY, y, -1);
+    const a = edgeAt(left, y, 1),
+      b = edgeAt(right, y, -1);
     if (Number.isFinite(a) && Number.isFinite(b)) overlap = Math.max(overlap, a - b);
   };
-  check(top);
-  check(bottom);
-  for (let k = 0; k < 4; k++) {
-    check(leftY[k]);
-    check(rightY[k]);
-  }
+  left.ys.forEach(check);
+  right.ys.forEach(check);
   return overlap;
 }
 
@@ -138,16 +137,17 @@ function sideShifts(count: number, options: FanOptions) {
   const gap = Math.max(0, options.spread) * width;
   const left = new Float64Array(count),
     right = new Float64Array(count);
+  const poses = Array.from({ length: count }, (_, index) => restPose(index, count, options));
+  const resting = poses.map((pose) => quad(pose, width, height));
   for (let active = 0; active < count; active++) {
-    const lifted = { ...restPose(active, count, options), rotation: 0 };
-    lifted.y -= options.lift;
+    const { x, y } = poses[active];
+    const lifted = quad({ x, y: y - options.lift, rotation: 0 }, width, height);
     let l = 0,
       r = 0;
     for (let i = 0; i < count; i++) {
       if (i === active) continue;
-      const pose = restPose(i, count, options);
-      if (i > active) r = Math.max(r, overlapWidth(lifted, pose, width, height));
-      else l = Math.max(l, overlapWidth(pose, lifted, width, height));
+      if (i > active) r = Math.max(r, overlapWidth(lifted, resting[i]));
+      else l = Math.max(l, overlapWidth(resting[i], lifted));
     }
     left[active] = l + gap;
     right[active] = r + gap;
@@ -186,9 +186,8 @@ export function fanOverlaps(count: number, options: FanOptions) {
   if (count < 2) return false;
   const width = options.cardWidth,
     height = width / options.aspectRatio;
-  for (let i = 1; i < count; i++)
-    if (overlapWidth(restPose(i - 1, count, options), restPose(i, count, options), width, height) > 0)
-      return true;
+  const at = (index: number) => quad(restPose(index, count, options), width, height);
+  for (let i = 1; i < count; i++) if (overlapWidth(at(i - 1), at(i)) > 0) return true;
   return false;
 }
 

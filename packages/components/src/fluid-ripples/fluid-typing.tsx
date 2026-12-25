@@ -150,11 +150,10 @@ function editWave(clock: { at: number; roll: () => number }, natural: boolean) {
   return natural ? keystrokeWave(pause, clock.roll) : plainWave;
 }
 
+let segmenter: Intl.Segmenter | undefined;
 function graphemes(text: string) {
-  return Array.from(
-    new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text),
-    (part) => part.segment,
-  );
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  return Array.from(segmenter.segment(text), (part) => part.segment);
 }
 
 function isVisible(host: HTMLElement) {

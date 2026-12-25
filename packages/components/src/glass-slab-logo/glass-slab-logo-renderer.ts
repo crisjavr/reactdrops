@@ -910,7 +910,7 @@ export function createGlassSlabLogoRenderer(
       rowData[base + 3] = radius;
       // Inlay coordinate per unit of x: rows are scaled by place.scale.
       rowData[base + 7] = 1 / (place.scale * layout!.width);
-      if (layout!.inlay) {
+      if (geometryDirty && layout!.inlay) {
         // Where the resting camera sees a point of this row's discs in the
         // logo: x across, and how far down the logo it moves (and how much
         // x shrinks) per unit of depth away from the camera.
@@ -1177,7 +1177,9 @@ export function createGlassSlabLogoRenderer(
       accumulationBackground = tuning.backgroundColor;
       accumulationRect = null;
     }
-    const rect = glassRect(unitsPerPixel, [[pointer.x * tiltScale, -pointer.y * tiltScale * 0.6]]);
+    const rect = projectGlassRect(unitsPerPixel, [
+      [pointer.x * tiltScale, -pointer.y * tiltScale * 0.6],
+    ]);
     let count = samples;
     if (motionSampling) {
       // Budget against all reachable poses so an orbit keeps a stable sample count.

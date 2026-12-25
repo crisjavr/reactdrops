@@ -58,71 +58,91 @@ function buildTracks(count: number, spread: number, depth: number): DepthTrack[]
     y: (Math.floor(index / 5) - 2) * 0.2,
   })).filter((point) => Math.abs(point.x) > 0.2 || Math.abs(point.y) > 0.2);
   const coverage = Array.from({ length: 12 }, () => probes.map(() => 0.5));
-  const project = (track: DepthTrack, step: number) => {
-    const phase = (track.delay / duration + step / 12) % 1;
-    const distance = duration - (duration - 0.5) * phase;
-    const zoom = (depthLensScale / distance) * depthProjectionScale(distance, duration);
+  const turns = Array.from({ length: 12 }, (_, step) => {
     const angle = step * 2.399963229728653;
-    return {
-      x: ((track.x * Math.cos(angle) - track.y * Math.sin(angle)) * zoom) / 2,
-      y: (track.x * Math.sin(angle) + track.y * Math.cos(angle)) * zoom,
-      size: track.size * 3.8 * zoom * foregroundSizeScale(phase),
-      weight: fadeAt(phase),
-    };
-  };
-  const projections: ReturnType<typeof project>[][] = [];
+    return { cos: Math.cos(angle), sin: Math.sin(angle) };
+  });
+  // Zoom, size and fade follow the arrival alone, so every position tried for
+  // one image shares them.
+  const projectDepth = (delay: number, size: number) =>
+    turns.map((_, step) => {
+      const phase = (delay / duration + step / 12) % 1;
+      const distance = duration - (duration - 0.5) * phase;
+      const zoom = (depthLensScale / distance) * depthProjectionScale(distance, duration);
+      return {
+        zoom,
+        size: size * 3.8 * zoom * foregroundSizeScale(phase),
+        weight: fadeAt(phase),
+      };
+    });
+  const project = (x: number, y: number, planes: ReturnType<typeof projectDepth>) =>
+    planes.map(({ zoom, size, weight }, step) => {
+      const { cos, sin } = turns[step];
+      return { x: ((x * cos - y * sin) * zoom) / 2, y: (x * sin + y * cos) * zoom, size, weight };
+    });
+  const projections: ReturnType<typeof project>[] = [];
+  const sparsity = clamp((24 - count) / 12, 0, 1);
   for (let index = 0; index < count; index++) {
-    let best: DepthTrack = { x: spread, y: 0, size: 1, delay: delays[index] };
+    const delay = delays[index];
+    const size = 1 + variation(index + 79) * 0.3;
+    const planes = projectDepth(delay, size);
+    // Only arrivals visible together compete for a direction, and only in
+    // sparse scenes.
+    const neighbors = sparsity
+      ? tracks
+          .map(({ x, y, delay: otherDelay }) => {
+            const gap = Math.abs(delay - otherDelay) / duration;
+            const arrivalGap = Math.min(gap, 1 - gap);
+            return { x, y, radius: Math.hypot(x, y), overlap: Math.max(0, 1 - arrivalGap / 0.35) };
+          })
+          .filter((other) => other.overlap > 0)
+      : [];
+    let best: DepthTrack = { x: spread, y: 0, size: 1, delay };
     let bestPenalty = Infinity;
-    let bestProjection: ReturnType<typeof project>[] = [];
+    let bestProjection: ReturnType<typeof project> = [];
     for (let candidate = 0; candidate < 48; candidate++) {
       const seed = index * 193 + candidate * 2 + 1051;
       const x = (variation(seed) * 2 - 1) * spread * 1.25;
       const y = (variation(seed + 1) * 2 - 1) * spread;
       // Clearance only guarantees that a foreground image exits before its
       // depth wraps. It is not a target radius for placing images.
-      if (Math.hypot(x, y) < spread * 0.55) continue;
-      const track = { x, y, size: 1 + variation(index + 79) * 0.3, delay: delays[index] };
-      const projected = Array.from({ length: 12 }, (_, step) => project(track, step));
+      const radius = Math.hypot(x, y);
+      if (radius < spread * 0.55) continue;
+      const projected = project(x, y, planes);
       let penalty = 0;
       let coverageGain = 0;
       for (let step = 0; step < projected.length; step++) {
         const point = projected[step];
         if (point.weight < 0.15 || Math.abs(point.x) > 0.65 || Math.abs(point.y) > 0.65) continue;
+        const nearest = coverage[step];
         for (let probe = 0; probe < probes.length; probe++) {
           const target = probes[probe];
           const gap = ((point.x - target.x) * 2) ** 2 + (point.y - target.y) ** 2;
-          coverageGain += Math.max(0, coverage[step][probe] - gap);
+          coverageGain += Math.max(0, nearest[probe] - gap);
         }
         for (const previous of projections) {
           const other = previous[step];
           if (other.weight < 0.15) continue;
           const clearance = (point.size + other.size) * 0.42;
-          const separation = Math.hypot((point.x - other.x) * 2, point.y - other.y);
-          const overlap = Math.max(0, 1 - separation / clearance);
+          const separationX = (point.x - other.x) * 2;
+          const separationY = point.y - other.y;
+          if (Math.abs(separationX) >= clearance || Math.abs(separationY) >= clearance) continue;
+          const overlap = Math.max(0, 1 - Math.hypot(separationX, separationY) / clearance);
           penalty += overlap * overlap * Math.min(point.weight, other.weight);
         }
       }
       // Arrivals that are visible together should occupy different angular
       // directions, especially when only a few planes are requested.
-      for (const other of tracks) {
-        const gap = Math.abs(track.delay - other.delay) / duration;
-        const arrivalGap = Math.min(gap, 1 - gap);
-        const cosine =
-          (track.x * other.x + track.y * other.y) /
-          (Math.hypot(track.x, track.y) * Math.hypot(other.x, other.y));
-        penalty +=
-          Math.max(0, cosine) *
-          Math.max(0, 1 - arrivalGap / 0.35) *
-          512 *
-          clamp((24 - count) / 12, 0, 1);
+      for (const other of neighbors) {
+        const cosine = (x * other.x + y * other.y) / (radius * other.radius);
+        penalty += Math.max(0, cosine) * other.overlap * 512 * sparsity;
       }
       // Coverage has the same influence per image across counts. Small
       // jitter breaks ties without turning sparse scenes into random clumps.
       penalty = penalty / Math.max(1, tracks.length) - coverageGain * 4;
       penalty += variation(seed + 9031) * 0.015;
       if (penalty < bestPenalty) {
-        best = track;
+        best = { x, y, size, delay };
         bestPenalty = penalty;
         bestProjection = projected;
       }
@@ -142,7 +162,7 @@ function buildTracks(count: number, spread: number, depth: number): DepthTrack[]
     projections.push(
       bestProjection.length
         ? bestProjection
-        : Array.from({ length: 12 }, (_, step) => project(best, step)),
+        : project(best.x, best.y, projectDepth(best.delay, best.size)),
     );
   }
   disperseTracks(tracks, spread, depth);
@@ -239,115 +259,132 @@ function disperseTracks(tracks: DepthTrack[], spread: number, depth: number) {
     track.x = Math.cos(bearings[index]) * radius;
     track.y = Math.sin(bearings[index]) * radius;
   });
+  const count = tracks.length;
+  const radii = tracks.map((track) => Math.hypot(track.x, track.y));
   const scenarios = phases * turns * boxes.length;
+  // Images covering each of the four sides of every scenario, and what one
+  // more is worth where there are none, one or enough already.
   const counts = new Uint16Array(scenarios * 4);
-  const masks: Uint8Array[] = [];
-  const coefficients = tracks.map((track) =>
+  const worth = new Uint8Array(count + 1);
+  worth[0] = 150;
+  worth[1] = 20;
+  const planes = tracks.map((track) =>
     Array.from({ length: phases }, (_, step) => {
       const phase = (track.delay / span + step / phases) % 1;
       const distance = span - (span - 0.5) * phase;
       const scale = (depthLensScale / distance) * depthProjectionScale(distance, span);
       const size = track.size * 3.8 * scale * foregroundSizeScale(phase);
-      return { scale, half: size * 0.25, visible: fadeAt(phase) >= 0.25 && size >= 0.06 };
-    }),
+      const half = size * 0.25;
+      if (fadeAt(phase) < 0.25 || size < 0.06) return [];
+      return boxes.map(([width, height], box) => {
+        const limitX = width / 2 + half - 0.05;
+        const limitY = height / 2 + half - 0.05;
+        const sideX = width * 0.25;
+        const sideY = height * 0.25;
+        return {
+          first: (step * boxes.length + box) * turns * 4,
+          scale,
+          half,
+          limitX,
+          limitY,
+          sideX,
+          sideY,
+          // Centers outside this range cover no side at any rotation.
+          nearest: Math.min(sideX, sideY) - half - 1e-6,
+          farthest: Math.hypot(limitX, limitY) + 1e-6,
+        };
+      });
+    }).flat(),
   );
-  const project = (
-    track: DepthTrack,
-    index: number,
-    result: Uint8Array = new Uint8Array(scenarios),
-  ) => {
-    result.fill(0);
-    let scenario = 0;
-    for (const plane of coefficients[index]) {
-      if (!plane.visible) {
-        scenario += turns * boxes.length;
-        continue;
-      }
-      for (const [cos, sin] of angles) {
-        const x = (track.x * cos - track.y * sin) * plane.scale;
-        const y = -(track.x * sin + track.y * cos) * plane.scale;
-        for (const [width, height] of boxes) {
-          if (
-            Math.abs(x) < width / 2 + plane.half - 0.05 &&
-            Math.abs(y) < height / 2 + plane.half - 0.05
-          ) {
-            // Use an inscribed box, so cropped/portrait sources must also
-            // occupy the side. A faint speck behind the title does not count.
-            if (x - plane.half < -width * 0.25) result[scenario] |= 1;
-            if (x + plane.half > width * 0.25) result[scenario] |= 2;
-            if (y - plane.half < -height * 0.25) result[scenario] |= 4;
-            if (y + plane.half > height * 0.25) result[scenario] |= 8;
-          }
-          scenario++;
-        }
+  type Position = { x: number; y: number; radius: number };
+  /** List the sides an image covers from this position, and return how many. */
+  const cover = ({ x, y, radius }: Position, near: (typeof planes)[number], sides: Uint16Array) => {
+    const reachable = near.filter((plane) => {
+      const offset = radius * plane.scale;
+      return offset > plane.nearest && offset < plane.farthest;
+    });
+    let length = 0;
+    for (let turn = 0; turn < turns; turn++) {
+      const [cos, sin] = angles[turn];
+      const turnedX = x * cos - y * sin;
+      const turnedY = -(x * sin + y * cos);
+      for (let i = 0; i < reachable.length; i++) {
+        const plane = reachable[i];
+        const left = turnedX * plane.scale;
+        const top = turnedY * plane.scale;
+        if (Math.abs(left) >= plane.limitX || Math.abs(top) >= plane.limitY) continue;
+        // Use an inscribed box, so cropped/portrait sources must also
+        // occupy the side. A faint speck behind the title does not count.
+        const side = plane.first + turn * 4;
+        if (left - plane.half < -plane.sideX) sides[length++] = side;
+        if (left + plane.half > plane.sideX) sides[length++] = side + 1;
+        if (top - plane.half < -plane.sideY) sides[length++] = side + 2;
+        if (top + plane.half > plane.sideY) sides[length++] = side + 3;
       }
     }
-    return result;
+    return length;
   };
-  const update = (mask: Uint8Array, direction: number) => {
-    for (let scenario = 0; scenario < scenarios; scenario++)
-      for (let side = 0; side < 4; side++)
-        if (mask[scenario] & (1 << side)) counts[scenario * 4 + side] += direction;
+  const work = new Uint16Array(scenarios * 4);
+  const place = (position: Position, index: number) => {
+    const sides = work.slice(0, cover(position, planes[index], work));
+    for (const side of sides) counts[side]++;
+    return sides;
   };
-  tracks.forEach((track, index) => {
-    const mask = project(track, index);
-    masks.push(mask);
-    update(mask, 1);
-  });
-  const score = (track: DepthTrack, index: number, mask: Uint8Array) => {
+  const covered = tracks.map(({ x, y }, index) => place({ x, y, radius: radii[index] }, index));
+  const score = ({ x, y, radius }: Position, index: number, sides: Uint16Array, length: number) => {
     let benefit = 0;
-    for (let scenario = 0; scenario < scenarios; scenario++)
-      for (let side = 0; side < 4; side++) {
-        if (!(mask[scenario] & (1 << side))) continue;
-        const occupied = counts[scenario * 4 + side];
-        benefit += occupied === 0 ? 150 : occupied === 1 ? 20 : 0;
-      }
+    for (let i = 0; i < length; i++) benefit += worth[counts[sides[i]]];
     let trail = 0;
-    const radius = Math.hypot(track.x, track.y);
-    const interval = Math.min(0.45, 2.5 / tracks.length);
-    tracks.forEach((other, otherIndex) => {
-      if (otherIndex === index) return;
-      const gap = Math.abs(track.delay - other.delay) / span;
-      const separation = Math.min(gap, 1 - gap);
-      const cosine =
-        (track.x * other.x + track.y * other.y) / (radius * Math.hypot(other.x, other.y));
+    const arrivals = arrivalCosts[index];
+    for (let otherIndex = 0; otherIndex < count; otherIndex++) {
+      if (otherIndex === index) continue;
+      const other = tracks[otherIndex];
+      const cosine = (x * other.x + y * other.y) / (radius * radii[otherIndex]);
+      // Every cost below is zero for directions this far apart.
+      if (cosine <= 0.2) continue;
+      const arrival = arrivals[otherIndex];
       // Balance the whole visible depth window, including across recycling.
       // Separating only consecutive arrivals leaves longer radial queues.
-      trail += Math.max(0, cosine - 0.2) ** 2 * Math.max(0, 1 - separation / interval);
-      trail += Math.max(0, cosine - 0.866) ** 2 * Math.max(0, 1 - separation / 0.45) * 45;
-      if (separation < 1.5 / tracks.length) trail += Math.max(0, cosine - 0.5) ** 2 * 200;
+      trail += Math.max(0, cosine - 0.2) ** 2 * arrival.narrow;
+      trail += Math.max(0, cosine - 0.866) ** 2 * arrival.broad * 45;
+      if (arrival.consecutive) trail += Math.max(0, cosine - 0.5) ** 2 * 200;
       const angularGap = Math.acos(clamp(cosine, -1, 1));
-      trail += Math.max(0, 1 - angularGap / ((Math.PI * 1.6) / tracks.length)) ** 2 * 0.5;
-    });
+      trail += Math.max(0, 1 - angularGap / ((Math.PI * 1.6) / count)) ** 2 * 0.5;
+    }
     return benefit / scenarios - trail * 40;
   };
   // Refinement happens only when constructing the scene. Runtime frames still
   // sample immutable anchors with exactly the same circular/depth clocks.
-  let workMask: Uint8Array = new Uint8Array(scenarios);
   for (let pass = 0; pass < 4; pass++) {
-    for (let index = 0; index < tracks.length; index++) {
-      const original = tracks[index];
-      update(masks[index], -1);
+    for (let index = 0; index < count; index++) {
+      const track = tracks[index];
+      const original: Position = { x: track.x, y: track.y, radius: radii[index] };
       let best = original;
-      let bestMask = masks[index];
-      let bestScore = score(best, index, bestMask);
+      for (const side of covered[index]) counts[side]--;
+      let bestScore = score(best, index, covered[index], covered[index].length);
+      // Planes whose sides all have enough images cannot change the score.
+      const open = planes[index].filter(({ first }) => {
+        for (let side = first; side < first + turns * 4; side++) if (counts[side] < 2) return true;
+        return false;
+      });
       for (let candidate = 0; candidate < 32; candidate++) {
         const seed = index * 173 + pass * 16001 + candidate * 2 + 29021;
         const angle = bearings[index] + (variation(seed) - 0.5) * slot * 0.4;
-        const radius = spread * (0.55 + variation(seed + 1) * 1.05);
-        const track = { ...original, x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
-        const mask = project(track, index, workMask);
-        const value = score(track, index, mask);
+        const distance = spread * (0.55 + variation(seed + 1) * 1.05);
+        const x = Math.cos(angle) * distance;
+        const y = Math.sin(angle) * distance;
+        const position = { x, y, radius: Math.hypot(x, y) };
+        const value = score(position, index, work, cover(position, open, work));
         if (value > bestScore) {
-          best = track;
-          workMask = bestMask;
-          bestMask = mask;
+          best = position;
           bestScore = value;
         }
       }
-      tracks[index] = best;
-      masks[index] = bestMask;
-      update(bestMask, 1);
+      if (best === original) for (const side of covered[index]) counts[side]++;
+      else covered[index] = place(best, index);
+      track.x = best.x;
+      track.y = best.y;
+      radii[index] = best.radius;
     }
   }
 }

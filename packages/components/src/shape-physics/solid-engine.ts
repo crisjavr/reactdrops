@@ -164,16 +164,18 @@ export function createSolidEngine(
       if (f.leaving) continue;
       const from = Math.max(0, Math.floor(f.minX / cell)),
         to = Math.min(count - 1, Math.floor(f.maxX / cell));
-      for (let c = from; c <= to; c++) {
-        let room = columns[c];
-        for (const part of f.parts)
-          for (const x of [c * cell, (c + 0.5) * cell, (c + 1) * cell]) {
-            const y = partProfile(part, x, direction);
-            if (Number.isNaN(y)) continue;
-            const r = direction === -1 ? height - y : y;
-            if (r < room) room = r;
-          }
-        columns[c] = room;
+      for (const part of f.parts) {
+        const roomAt = (x: number) => {
+          const y = partProfile(part, x, direction);
+          return Number.isNaN(y) ? Infinity : direction === -1 ? height - y : y;
+        };
+        // A column is probed at both sides and its middle; neighbors share a side.
+        let side = roomAt(from * cell);
+        for (let c = from; c <= to; c++) {
+          const next = roomAt((c + 1) * cell);
+          columns[c] = Math.min(columns[c], side, roomAt((c + 0.5) * cell), next);
+          side = next;
+        }
       }
     }
     const span = Math.min(count, Math.ceil(widthPx / cell));
@@ -638,22 +640,34 @@ export function createSolidEngine(
     }
     if (!regions.length) return;
     // Merge overlapping boxes, then snap to device pixels.
-    for (let merged = true; merged;) {
-      merged = false;
-      for (let i = 0; i < regions.length && !merged; i++)
-        for (let j = i + 1; j < regions.length; j++) {
-          const a = regions[i],
-            b = regions[j];
-          if (a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0) continue;
-          a.x0 = Math.min(a.x0, b.x0);
-          a.y0 = Math.min(a.y0, b.y0);
-          a.x1 = Math.max(a.x1, b.x1);
-          a.y1 = Math.max(a.y1, b.y1);
-          regions.splice(j, 1);
-          merged = true;
-          break;
-        }
-    }
+    const apart = (i: number, j: number) => {
+      const a = regions[i],
+        b = regions[j];
+      return a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0;
+    };
+    const absorb = (i: number, j: number) => {
+      const a = regions[i],
+        b = regions[j];
+      a.x0 = Math.min(a.x0, b.x0);
+      a.y0 = Math.min(a.y0, b.y0);
+      a.x1 = Math.max(a.x1, b.x1);
+      a.y1 = Math.max(a.y1, b.y1);
+      regions.splice(j, 1);
+    };
+    for (let i = 0; i < regions.length; i++)
+      for (let j = i + 1; j < regions.length; j++) {
+        if (apart(i, j)) continue;
+        absorb(i, j);
+        // Only the box that grew can meet others: earlier boxes, which take
+        // it in, then the later ones again.
+        for (let k = 0; k < i; k++)
+          if (!apart(k, i)) {
+            absorb(k, i);
+            i = k;
+            k = -1;
+          }
+        j = i;
+      }
     let area = 0;
     for (const r of regions) {
       r.x0 = Math.max(0, Math.floor(r.x0 * ratio) / ratio);

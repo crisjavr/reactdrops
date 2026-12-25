@@ -173,7 +173,8 @@ type CursorRuntime = {
   random: () => number;
   element: HTMLDivElement | null;
   trailElement: SVGSVGElement | null;
-  history: { x: number; y: number; t: number }[];
+  /** Trail points with their path coordinates. */
+  history: { x: number; y: number; t: number; path: string }[];
   sayTimer: number;
   selections: { range: Range; layer: HTMLDivElement }[];
   marked: Set<Element>;
@@ -300,7 +301,7 @@ export const ShowcasePointer = forwardRef<ShowcasePointerHandle, ShowcasePointer
       if (length > 0 && cursor.visible && !reduced.current) {
         const last = history[history.length - 1];
         if (!last || Math.abs(last.x - x) > 0.3 || Math.abs(last.y - y) > 0.3)
-          history.push({ x, y, t: now });
+          history.push({ x, y, t: now, path: `${x.toFixed(1)} ${y.toFixed(1)}` });
         while (history.length && now - history[0].t > length) history.shift();
       } else history.length = 0;
       const segments = svg.children;
@@ -315,7 +316,7 @@ export const ShowcasePointer = forwardRef<ShowcasePointerHandle, ShowcasePointer
           const next = history[point + 1];
           if (sample.t < from && !(next && next.t >= from)) continue;
           if (sample.t > to) break;
-          d += `${d ? 'L' : 'M'}${sample.x.toFixed(1)} ${sample.y.toFixed(1)}`;
+          d += `${d ? 'L' : 'M'}${sample.path}`;
         }
         if (index === count - 1 && history.length)
           d += `${d ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
@@ -814,7 +815,6 @@ export const ShowcasePointer = forwardRef<ShowcasePointerHandle, ShowcasePointer
             const top = Math.min(start.point.y, point.y);
             const width = Math.abs(point.x - start.point.x);
             const height = Math.abs(point.y - start.point.y);
-            box.style.cssText += `;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
             const area = rootRect();
             for (const item of items) {
               const rect = item.getBoundingClientRect();
@@ -835,6 +835,8 @@ export const ShowcasePointer = forwardRef<ShowcasePointerHandle, ShowcasePointer
                 item.removeAttribute('data-cursor-selected');
               }
             }
+            // Written after measuring, so the items never wait for a new layout.
+            box.style.cssText += `;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
           };
           update(start.point);
           await travel(cancel, cursor, end.point, 80, {

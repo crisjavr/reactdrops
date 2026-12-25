@@ -5,6 +5,24 @@ void main() {
 }
 `;
 
+const bands = 32;
+const ease = (from: number, to: number, value: number) => {
+  const x = Math.min(1, Math.max(0, (value - from) / (to - from)));
+  return x * x * (3 - 2 * x);
+};
+/** Color of each wavelength band from 400 to 700 nm, as GLSL. */
+const spectrum = Array.from({ length: bands }, (_, i) => {
+  const wavelength = 400 + (300 * i) / (bands - 1);
+  let rgb = [1, 0, 0];
+  if (wavelength < 440) rgb = [(440 - wavelength) / 120, 0, 1];
+  else if (wavelength < 490) rgb = [0, (wavelength - 440) / 50, 1];
+  else if (wavelength < 510) rgb = [0, 1, (510 - wavelength) / 20];
+  else if (wavelength < 580) rgb = [(wavelength - 510) / 70, 1, 0];
+  else if (wavelength < 645) rgb = [1, (645 - wavelength) / 65, 0];
+  const level = (0.2 + 0.8 * ease(400, 430, wavelength)) * (1 - 0.35 * ease(650, 700, wavelength));
+  return `vec3(${rgb.map((c) => (c * level).toFixed(9)).join(', ')})`;
+}).join(',\n  ');
+
 // An optical surface, independent of the artwork beneath it. The first lens morphs
 // from a sphere to a superellipse; the second opens over the measured wordmark.
 // Refraction is integrated over the visible spectrum, rather than RGB offsets.
@@ -47,24 +65,16 @@ uniform vec4 uDropLens;
 uniform vec4 uDropWave;
 out vec4 outColor;
 const float PI = 3.14159265359;
-const int BANDS = 32;
+const int BANDS = ${bands};
 
 float sq(float x) { return x * x; }
 float bell(float x, float width) { return exp(-sq(x / max(width, 0.001))); }
 float ease(float a, float b, float x) { return smoothstep(a, b, x); }
 
 // Smooth overlapping spectral sensitivities, normalized in the integration below.
-vec3 spectrum(float s) {
-  float wavelength = 400.0 + 300.0 * s;
-  vec3 rgb = vec3(0.0);
-  if (wavelength < 440.0) rgb = vec3((440.0 - wavelength) / 120.0, 0.0, 1.0);
-  else if (wavelength < 490.0) rgb = vec3(0.0, (wavelength - 440.0) / 50.0, 1.0);
-  else if (wavelength < 510.0) rgb = vec3(0.0, 1.0, (510.0 - wavelength) / 20.0);
-  else if (wavelength < 580.0) rgb = vec3((wavelength - 510.0) / 70.0, 1.0, 0.0);
-  else if (wavelength < 645.0) rgb = vec3(1.0, (645.0 - wavelength) / 65.0, 0.0);
-  else rgb = vec3(1.0, 0.0, 0.0);
-  return rgb * mix(0.2, 1.0, ease(400.0, 430.0, wavelength)) * mix(1.0, 0.65, ease(650.0, 700.0, wavelength));
-}
+const vec3 SPECTRUM[BANDS] = vec3[BANDS](
+  ${spectrum}
+);
 float glassIor(float s, float spread) {
   float wavelength = 0.4 + 0.3 * s;
   return 1.38 + (0.04 / (wavelength * wavelength) - 0.12) * spread;
@@ -102,6 +112,8 @@ float contourNoise(float u) {
   return mix(hash1(i), hash1(i + 1.0), f);
 }
 float specks(float u, float d, float size, float seed) {
+  // Farther than this from the edge, every glint underflows to zero.
+  if (abs(d) > size * 4.0) return 0.0;
   float spacing = size * 22.0;
   float cell = floor(u / spacing);
   float on = step(0.7, hash1(cell + seed));
@@ -115,6 +127,7 @@ float specks(float u, float d, float size, float seed) {
 // on its own period and barely sways along it, so nothing slides sideways.
 // Neighboring cells are included so a moving glint is not clipped at its cell.
 float driftingSpecks(float u, float d, float size, float seed, float t) {
+  if (abs(d) > size * 5.5) return 0.0;
   float spacing = size * 22.0;
   float cell = floor(u / spacing);
   float glints = 0.0;
@@ -190,6 +203,9 @@ vec4 refractedLogo(vec2 p, vec2 normalXY, float lensScale, float glass, float ch
   float minCoverage = 1.0;
   float maxCoverage = 0.0;
   refractedCoverage = vec3(0.0);
+  // Outside the aperture of every wavelength nothing of the image is left.
+  float apertureSpread = uUnit * lensScale * 0.018 * uDispersion * chromaticScale;
+  if (surfaceDistance - 0.5 * apertureSpread >= 0.8 / uDpr) return vec4(0.0);
   float spread = uDispersion * chromaticScale * mix(0.85, mix(2.2, 1.5, ease(0.28, 0.9, uTime)), ease(0.25, 0.33, uTime));
   vec3 neutralRay = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / glassIor(0.5, spread));
   vec2 neutralOffset = neutralRay.xy / max(-neutralRay.z, 0.25) * uUnit * uDepth * 0.80 * lensScale;
@@ -220,11 +236,11 @@ vec4 refractedLogo(vec2 p, vec2 normalXY, float lensScale, float glass, float ch
     ink *= mix(1.0, 1.0 - ease(0.72, 0.86, bubbleQ), openingFocus);
     // The rim is an optical aperture too. Giving each wavelength its own boundary
     // creates a red/yellow outer edge and cyan/blue inner edge without tinting the ink.
-    float edgeShift = (s - 0.5) * uUnit * lensScale * 0.018 * uDispersion * chromaticScale;
+    float edgeShift = (s - 0.5) * apertureSpread;
     ink *= 1.0 - smoothstep(-0.8 / uDpr, 0.8 / uDpr, surfaceDistance - edgeShift);
     minCoverage = min(minCoverage, ink.a);
     maxCoverage = max(maxCoverage, ink.a);
-    vec3 w = spectrum(s);
+    vec3 w = SPECTRUM[i];
     color += ink.rgb * w;
     alpha += ink.a * (w.r + w.g + w.b);
     refractedCoverage += ink.a * w;
@@ -435,13 +451,17 @@ vec4 iconLens(vec2 p) {
   rimLight = rimLight * (1.0 - pores.x * 0.35) + pores.y * (key * 0.16 + lowerRight * 0.12);
   vec3 spectralRim = vec3(0.0);
   vec3 spectralWeights = vec3(0.0);
-  for (int i = 0; i < BANDS; i++) {
-    float s = float(i) / float(BANDS - 1);
-    vec3 w = spectrum(s);
-    spectralRim += w * bell(rimSd + (s - 0.5) * uUnit * 0.011 * uDispersion + uUnit * 0.003, uUnit * 0.002 * thickness);
-    spectralWeights += w;
+  // Farther than this from its line, every band's light underflows to zero.
+  float bandWidth = max(uUnit * 0.002 * thickness, 0.001);
+  if (abs(rimSd + uUnit * 0.003) < uUnit * 0.0055 * uDispersion + 10.5 * bandWidth) {
+    for (int i = 0; i < BANDS; i++) {
+      float s = float(i) / float(BANDS - 1);
+      vec3 w = SPECTRUM[i];
+      spectralRim += w * bell(rimSd + (s - 0.5) * uUnit * 0.011 * uDispersion + uUnit * 0.003, bandWidth);
+      spectralWeights += w;
+    }
+    spectralRim /= spectralWeights;
   }
-  spectralRim /= spectralWeights;
   vec3 reflection = (vec3(0.6, 0.76, 0.9) * rimLight * 1.15 + spectralRim * (0.02 + ink.a * 0.32)) * uHighlights * glass * mix(rimVisibility, 1.2, key);
   float sphericalRim = (
     bell(sd + uUnit * lensScale * 0.008, uUnit * lensScale * 0.009) * 0.60 +
@@ -521,7 +541,7 @@ vec4 wordmarkLens(vec2 p) {
     float s = float(i) / float(BANDS - 1);
     vec2 source = p + bend * (1.0 + spread * (s - 0.5));
     vec4 ink = imageAt(uText, source, uTextBox);
-    vec3 w = spectrum(s);
+    vec3 w = SPECTRUM[i];
     color += ink.rgb * w;
     alpha += ink.a * (w.r + w.g + w.b);
     weights += w;

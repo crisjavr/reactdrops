@@ -24,9 +24,12 @@ export function createAgentCustomLensCurve(points: readonly [number, number, num
   // Build only when a handle changes. The full Bezier controls timing without
   // an independent strength or area modifier. Carry 40% of the average lap
   // speed through flat tails, retaining the easing, duration and loop seam.
+  // The samples are symmetric, so each ease also serves the mirrored time that
+  // agentCustomLensPhase() reads.
+  const ease = Float64Array.from(travel, (_, i) => agentBezierEase(i / count, points));
   for (let i = 1; i <= count; i++) {
-    const time = i / count;
-    travel[i] = 0.4 * time + 0.6 * agentCustomLensPhase(time, points);
+    const phase = 0.5 * (1 + ease[i] - ease[count - i]);
+    travel[i] = 0.4 * (i / count) + 0.6 * phase;
   }
   return (time: number) => {
     const coordinate = Math.max(0, Math.min(1, time)) * count;

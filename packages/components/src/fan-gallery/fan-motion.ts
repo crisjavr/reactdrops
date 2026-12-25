@@ -107,6 +107,25 @@ export function createFanMotion(
   // a critically damped spring (x, y, rotation), so every card travels a
   // clear, independent path and nothing passes through an in-between state.
   let active = -1;
+  // Resting poses in pixels, also as angle and reach around a virtual pivot
+  // below the fan. They only change with the layout.
+  let rest: { x: number; y: number; rotation: number; angle: number; reach: number }[] = [];
+  const measureRest = () => {
+    const pivot = layout.height * 3.2;
+    rest = cards.map((_, i) => {
+      const pose = fanPose(i, count, layout.options);
+      const x = pose.x * layout.fit,
+        y = pose.y * layout.fit;
+      return {
+        x,
+        y,
+        rotation: pose.rotation,
+        angle: Math.atan2(x, pivot - y) / radians,
+        reach: Math.hypot(x, pivot - y),
+      };
+    });
+  };
+  measureRest();
   const offsets = cards.map(() => ({
     x: { x: 0, v: 0 },
     y: { x: 0, v: 0 },
@@ -143,22 +162,15 @@ export function createFanMotion(
    * `carried` is the undelayed progress shared by the whole deck.
    */
   const place = (i: number, progress: number, carried: number) => {
-    const fit = layout.fit;
-    const final = fanPose(i, count, layout.options);
-    let x = final.x * fit,
-      y = final.y * fit,
-      rotation = final.rotation,
-      rotateY = 0,
+    const end = rest[i];
+    let { x, y, rotation } = end;
+    let rotateY = 0,
       opacity = 1;
     const p = progress;
     if (p < 1 || p > 1) {
       const h = layout.height;
       // Arcs travel around a virtual pivot below the fan.
       const pivot = h * 3.2;
-      const polar = (px: number, py: number) => ({
-        angle: Math.atan2(px, pivot - py) / radians,
-        reach: Math.hypot(px, pivot - py),
-      });
       const fromPolar = (angle: number, reach: number) => {
         x = Math.sin(angle * radians) * reach;
         y = pivot - Math.cos(angle * radians) * reach;
@@ -167,7 +179,6 @@ export function createFanMotion(
       if (options.entrance === 'stack') {
         // A closed stack opens like a swatch book: every card pivots from the
         // middle to its own place, with no lift or slide.
-        const end = polar(x, y);
         fromPolar(end.angle * p, end.reach);
         rotation *= p;
       } else if (options.entrance === 'deal') {
@@ -184,15 +195,12 @@ export function createFanMotion(
         // Along the pivot circle from beyond the front side; rotation follows
         // the angle travelled.
         const start = side * 100;
-        const end = polar(x, y);
         let angle: number;
         if (options.entrance === 'circular') angle = start + (end.angle - start) * p;
         else {
           // The closed deck travels together behind its leading card and
           // unfolds card by card as it arrives.
-          const lead = options.stackFrom === 'right' ? count - 1 : 0;
-          const leadPose = fanPose(lead, count, layout.options);
-          const leadAngle = polar(leadPose.x * fit, leadPose.y * fit).angle;
+          const leadAngle = rest[options.stackFrom === 'right' ? count - 1 : 0].angle;
           const open = Math.max(0, Math.min(1, (p - 0.55) / 0.45));
           const unfold = open * open * (3 - 2 * open);
           angle = start + (leadAngle - start) * carried + (end.angle - leadAngle) * unfold;
@@ -326,6 +334,7 @@ export function createFanMotion(
   const relayout = () => {
     measuredWidth = stage.clientWidth;
     layout = fanLayout(stage.clientWidth, count, options);
+    measureRest();
     retarget();
     stage.style.height = `${layout.stageHeight}px`;
     const radius = Math.max(0, options.radius) * layout.fit;

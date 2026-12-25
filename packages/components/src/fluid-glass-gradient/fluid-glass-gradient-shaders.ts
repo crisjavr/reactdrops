@@ -384,6 +384,7 @@ vec2 localDeformation(vec2 position, float phase) {
   vec2 seed = seedPosition(uSalt);
   float reach = .23 * uBend;
   for (int i = 0; i < 2; i++) {
+    if (reach <= 0.) break;
     float layer = float(i);
     vec2 orbit = vec2(cos(phase * (layer + 1.)), sin(phase * (layer + 1.)));
     vec2 p = position * morphFrequency + bend + seed + vec2(17., -9.) * layer;
