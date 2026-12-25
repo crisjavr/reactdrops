@@ -201,6 +201,7 @@ export default function EnamelBadgePage() {
   const [pins, setPins] = useState(defaultPins);
   const [collectionView, setCollectionView] = useState(collageView);
   const collection = !upload && example === 'collection';
+  const selected = example === 'collection' ? 'rainbow' : example;
   const values = { ...settings, ...(collection ? collectionView : pose) };
   const [error, setError] = useState(false);
   const [rendered, setRendered] = useState<{
@@ -208,8 +209,22 @@ export default function EnamelBadgePage() {
     capture: () => HTMLCanvasElement;
   }>();
   const [exportError, setExportError] = useState(false);
+  // A single pin bursts in like the collage, once per logo. Start it from the
+  // first paint, before the browser can show the pin at its resting size.
+  const single = collection ? undefined : (upload?.src ?? badgeExamples[selected]);
+  const entrance = useRef<() => void>(undefined);
+  function enter(canvas: HTMLCanvasElement, turn: PinTurn) {
+    entrance.current?.();
+    entrance.current = animatePinBurst(
+      canvas.closest<HTMLElement>('.enamel-board')!,
+      new Map([[0, turn]]),
+    );
+  }
+  useEffect(() => () => entrance.current?.(), [single]);
   function download() {
     if (!rendered?.canvas.isConnected) return;
+    // Export the resting pose, even in the middle of the entrance.
+    entrance.current?.();
     rendered.capture().toBlob((blob) => {
       if (!blob) {
         setExportError(true);
@@ -289,7 +304,6 @@ export default function EnamelBadgePage() {
     setPose(undefined);
     setExample(next);
   }
-  const selected = example === 'collection' ? 'rainbow' : example;
   return (
     <ComponentDetailLayout
       componentName={enamelBadge.name}
@@ -347,9 +361,12 @@ export default function EnamelBadgePage() {
               <EnamelBadge
                 {...values}
                 cache={upload ? undefined : cache}
-                logo={upload?.src ?? badgeExamples[selected]}
+                logo={single!}
                 alt={upload?.name ?? labels[selected]}
-                onReady={(canvas, capture) => setRendered({ canvas, capture })}
+                onReady={(canvas, capture, turn) => {
+                  setRendered({ canvas, capture });
+                  enter(canvas, turn);
+                }}
                 onViewChange={({ yaw, tilt, rotation }) =>
                   setPose({
                     yaw: +yaw.toFixed(2),
@@ -456,7 +473,7 @@ export default function EnamelBadgePage() {
                   onChange={setTheme}
                 />
               </ControlField>
-              {controls('mode')}
+              {controls('variant', 'mode')}
               {values.mode === '3d' && controls('yaw', 'pinBack')}
               {controls('background')}
               {!collection && (
@@ -476,10 +493,11 @@ export default function EnamelBadgePage() {
           </fieldset>
           <fieldset className="reveal-control-group">
             <legend className="reveal-group-heading">
-              <h3>Enamel</h3>
+              <h3>Material</h3>
             </legend>
             <div className="reveal-fields">
-              {controls('finish', 'rim', 'padding', 'backing', 'seams', 'gloss')}
+              {controls('finish', 'rim', 'padding', 'backing')}
+              {values.variant === 'enamel' && controls('seams', 'gloss')}
             </div>
           </fieldset>
           <fieldset className="reveal-control-group">

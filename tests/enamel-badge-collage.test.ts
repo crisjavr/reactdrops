@@ -1,5 +1,6 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
+  animatePinBurst,
   arrangePins,
   collageView,
   initialCollage,
@@ -62,4 +63,28 @@ it('opens with YouTube level and facing right while the other pins keep the defa
   expect(byName.amazon.left).toBeLessThan(byName.spotify.left);
   arrangePins(pins, 0.52);
   expect(arrangePins(pins, 773 / 702)).toEqual(layout);
+});
+
+it('hides a single pin before its first frame and leaves it at rest when stopped', async () => {
+  const board = document.createElement('div');
+  board.style.cssText = 'position:relative;width:400px;height:300px';
+  board.innerHTML =
+    '<span style="position:absolute;left:100px;top:50px;width:200px;height:200px"></span><div></div>';
+  document.body.append(board);
+  const pin = board.querySelector('span')!;
+  const turn = vi.fn();
+  const scale = () => new DOMMatrix(getComputedStyle(pin).transform).a;
+  try {
+    const stop = animatePinBurst(board, new Map([[0, turn]]))!;
+    // Checked synchronously: one frame at full size would flash.
+    expect(scale()).toBe(0);
+    await vi.waitFor(() => expect(scale()).toBeGreaterThan(0.2), { timeout: 3000 });
+    expect(turn.mock.calls.some(([degrees]) => degrees > 5)).toBe(true);
+    stop();
+    expect(scale()).toBe(1);
+    expect(turn).toHaveBeenLastCalledWith(0);
+    expect(pin.getAnimations()).toHaveLength(0);
+  } finally {
+    board.remove();
+  }
 });

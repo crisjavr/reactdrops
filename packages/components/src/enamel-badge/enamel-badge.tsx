@@ -31,6 +31,7 @@ export interface EnamelBadgeSettings extends BadgeMaterial {
 }
 
 export const enamelBadgeDefaults: EnamelBadgeSettings = {
+  variant: 'enamel',
   mode: '3d',
   background: 'auto',
   finish: 'gold',
@@ -252,7 +253,7 @@ function project(canvas: HTMLCanvasElement, badge: BadgeSurfaces, settings: Enam
   }
   if (showPin && det < 0) projectClutch(ctx, camera, badge, settings);
   ctx.restore();
-  if (settings.mode === '2d' || !settings.gloss) return;
+  if (settings.mode === '2d' || settings.variant === 'original' || !settings.gloss) return;
   ctx.save();
   ctx.globalCompositeOperation = 'source-atop';
   const start = width * (0.5 + sy * cp * 0.6 - sp * 0.2);
@@ -465,7 +466,15 @@ export const EnamelBadge = forwardRef<HTMLCanvasElement, EnamelBadgeProps>(funct
         }
       }
       if (source) {
-        const nextMaterial = [s.finish, s.backing, s.padding, s.rim, s.seams, s.gloss].join(':');
+        const nextMaterial = [
+          s.variant,
+          s.finish,
+          s.backing,
+          s.padding,
+          s.rim,
+          s.seams,
+          s.gloss,
+        ].join(':');
         if (!baked || materialKey !== nextMaterial) {
           releaseSurfaces(baked);
           baked = bakeBadge(source, s);

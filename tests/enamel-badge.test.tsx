@@ -391,6 +391,105 @@ it('keeps a blended join solid and respects the divider toggle in Canvas 2D', ()
   expect(sample(false)[1]).toBeLessThan(35);
 });
 
+it('keeps the exact logo colors inside a metal rim in the original style', async () => {
+  const { uploadBadge } = await import('../packages/components/src/enamel-badge/enamel-studio');
+  const pixels = new ImageData(200, 100);
+  for (let i = 0; i < 200 * 100; i++)
+    pixels.data.set(i % 200 < 100 ? [214, 40, 57, 255] : [29, 78, 216, 255], i * 4);
+  const logo = prepareLogo(pixels, 'keep');
+  expect(logo.wires).toBeDefined();
+  const settings = { ...enamelBadgeDefaults, variant: 'original' as const };
+  const gold = ({ data }: ImageData) => {
+    let count = 0;
+    for (let p = 0; p < data.length; p += 4)
+      if (data[p + 3] > 250 && data[p] > data[p + 1] && data[p + 1] > data[p + 2] + 40) count++;
+    return count;
+  };
+
+  // Canvas 2D: every source pixel survives, including the unmarked color join.
+  const { face } = bakeBadge(logo, settings);
+  const ctx = face.getContext('2d');
+  if (!ctx || !('getImageData' in ctx)) throw new Error('Expected 2D surface');
+  const baked = ctx.getImageData(0, 0, face.width, face.height);
+  const left = (face.width - 200) / 2,
+    top = (face.height - 100) / 2;
+  for (let y = 0; y < 100; y++)
+    for (let x = 0; x < 200; x++) {
+      const p = ((y + top) * face.width + x + left) * 4;
+      const color = x < 100 ? [214, 40, 57, 255] : [29, 78, 216, 255];
+      if (color.some((v, c) => baked.data[p + c] !== v))
+        throw new Error(`Changed logo pixel at ${x}, ${y}: ${baked.data.slice(p, p + 4)}`);
+    }
+  expect(gold(baked)).toBeGreaterThan(200);
+
+  // WebGL: the same colors at any angle, while the enamel style shades them.
+  const renderer = uploadBadge(logo)!;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 400;
+  const near = (x: number, color: number[]) =>
+    color.every((v, c) => Math.abs(pixel(canvas, x)[c] - v) <= 1);
+  try {
+    for (const view of [
+      { mode: '2d' as const },
+      { yaw: 0, tilt: 0 },
+      { yaw: -35, tilt: 0 },
+      { yaw: 30, tilt: 25, seams: true, gloss: 1 },
+    ]) {
+      renderer.draw(canvas, { ...settings, ...view }, true);
+      expect(near(0.35, [214, 40, 57, 255])).toBe(true);
+      expect(near(0.65, [29, 78, 216, 255])).toBe(true);
+      expect(gold(canvas.getContext('2d')!.getImageData(0, 0, 400, 400))).toBeGreaterThan(400);
+    }
+    renderer.draw(canvas, enamelBadgeDefaults, true);
+    expect(near(0.35, [214, 40, 57, 255])).toBe(false);
+  } finally {
+    renderer.dispose();
+  }
+});
+
+it('covers the pale edge of a removed white matte in the original style', async () => {
+  const { uploadBadge } = await import('../packages/components/src/enamel-badge/enamel-studio');
+  const prepare = async (size: number) => {
+    const source = document.createElement('canvas');
+    source.width = source.height = size;
+    const ctx = source.getContext('2d')!;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#0a5a7d';
+    ctx.arc(size / 2, size / 2, size * 0.367, 0, 7);
+    ctx.fill();
+    const image = new Image();
+    image.src = source.toDataURL();
+    await image.decode();
+    return prepareLogo(readLogo(image, 1024), 'auto');
+  };
+  const logo = await prepare(300);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 600;
+  // Count blends of the blue ink and white. A few remain where the ink meets a
+  // bright reflection in the metal, however much of the edge is covered.
+  const fringe = (halo: number) => {
+    const renderer = uploadBadge({ ...logo, halo })!;
+    const settings = { ...enamelBadgeDefaults, variant: 'original' as const, mode: '2d' as const };
+    renderer.draw(canvas, settings, true);
+    renderer.dispose();
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, 600, 600);
+    let count = 0;
+    for (let p = 0; p < data.length; p += 4)
+      if (data[p] > 40 && data[p + 2] > data[p] + 25 && data[p + 2] > 140) count++;
+    return count;
+  };
+  const exposed = fringe(0);
+  expect(exposed).toBeGreaterThan(1000);
+  expect(fringe(logo.halo)).toBeLessThan(exposed * 0.05);
+  expect([...pixel(canvas)]).toEqual([10, 90, 125, 255]);
+  // A sharp source gives up less of its edge than a small one scaled up.
+  expect((await prepare(1500)).halo).toBeLessThan(logo.halo / 2);
+  const transparent = new ImageData(50, 50);
+  transparent.data.fill(255, 20 * 50 * 4, 30 * 50 * 4);
+  expect(prepareLogo(transparent, 'auto').halo).toBe(0);
+});
+
 it.each(['2d', '3d'] as const)('limits high-contrast aliasing on Tux in %s', async (mode) => {
   const { uploadBadge } = await import('../packages/components/src/enamel-badge/enamel-studio');
   const image = new Image();

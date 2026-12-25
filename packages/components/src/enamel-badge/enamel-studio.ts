@@ -5,6 +5,7 @@ import {
   metals,
   pinMount,
   pinRadius,
+  rimOverlap,
   type PreparedLogo,
 } from './enamel-material';
 
@@ -126,8 +127,8 @@ uniform mat3 rotation;
 uniform vec2 extent;
 uniform vec2 tileCenter, size;
 uniform vec3 alloy, base;
-uniform float pixel, unit, rim, pad, depth, gloss, divider;
-uniform bool settle;
+uniform float pixel, unit, rim, pad, depth, gloss, divider, overlap, halo;
+uniform bool settle, original;
 // Projected center and radius of the clutch, in artwork pixels.
 uniform vec3 clutch;
 out vec4 outColor;
@@ -149,6 +150,24 @@ vec2 sampleField(vec2 p) {
 float lipDistance(vec2 field){
   if(divider==0.) return pad-field.x;
   return pad==0. ? field.y : min(pad-field.x,field.y);
+}
+// The original logo, premultiplied before filtering so that transparent texels
+// add no dark fringe. It lies over the rim: solid ink is never trimmed, faint
+// exported shadows fade out, and the rim covers what is left of a removed matte.
+vec4 inkAt(vec2 p,float edge,float aa){
+  ivec2 last=textureSize(artwork,0)-1;
+  vec2 q=.5*vec2(last+1)+p-.5;
+  vec2 f=fract(q);
+  ivec2 i=ivec2(floor(q));
+  vec4 sum=vec4(0.);
+  for(int k=0;k<4;k++){
+    ivec2 o=ivec2(k&1,k>>1);
+    vec4 texel=texelFetch(artwork,clamp(i+o,ivec2(0),last),0);
+    vec2 w=mix(1.-f,f,vec2(o));
+    sum+=vec4(texel.rgb*texel.a,texel.a)*w.x*w.y;
+  }
+  if(halo>0.) return sum*(1.-smoothstep(-aa,aa,edge+halo));
+  return sum*max(2.*sum.a-1.,1.-smoothstep(aa,max(2.*aa,.5*unit),edge-pad));
 }
 vec3 lightAt(highp samplerCube lightMap, vec3 direction){
   vec3 encoded=texture(lightMap,direction).rgb;
@@ -208,6 +227,12 @@ vec4 shade(vec2 screen,vec3 start,float span,vec2 field){
   float border=field.x-pad;
   float wire=divider>0.?field.y:1e4;
   bool wall=frontD>0. && t>0.;
+  vec4 ink=vec4(0.);
+  if(original && !wall && eye.z>=0.){
+    // Exact colors at every angle: no glaze, light or dividers on the logo.
+    ink=inkAt(p,field.x,aa);
+    if(-border>overlap+aa) return vec4(ink.rgb+base*(1.-ink.a),1.)*coverage;
+  }
   float radius=max(1.4,unit*(wall?2.1:.72));
   vec2 ex=vec2(radius,0.);
   vec2 ey=ex.yx;
@@ -246,8 +271,8 @@ vec4 shade(vec2 screen,vec3 start,float span,vec2 field){
     // Differentiate a single surface at junctions so two overlapping
     // bevels never add up to a spike in the reflection.
     vec2 lip=vec2(lipDistance(xm)-lipDistance(xp),lipDistance(ym)-lipDistance(yp))/(2.*radius);
-    vec3 enamel=vec3(0.);
-    if(dist > -aa){
+    vec3 enamel=base;
+    if(!original && dist > -aa){
       vec4 logo=texture(artwork,.5+p/vec2(textureSize(artwork,0)));
       vec3 pigment=mix(base,logo.rgb,logo.a);
       vec2 grad=lip*(.83*exp(-1.36*fromLip)+.065*exp(-.37*fromLip));
@@ -284,8 +309,9 @@ vec4 shade(vec2 screen,vec3 start,float span,vec2 field){
     metal+=vec3(.16)*bell((u-.74)*19.)*land;
     metal*=1.-.28*land*bell((u-.86)*29.);
     metal*=1.-.50*exp(-abs(dist)/max(.35,unit*.12));
-    float weight=1.-smoothstep(-aa*.65,aa*.65,dist);
+    float weight=1.-smoothstep(-aa*.65,aa*.65,dist-overlap);
     color=mix(enamel,metal,weight);
+    color=ink.rgb+color*(1.-ink.a);
   }
   return vec4(clamp(color,0.,1.)*coverage,coverage);
 }
@@ -307,7 +333,7 @@ vec4 badge(vec2 screen){
   }
   bool bevel=border > -divider-1.5*footprint && border < rim+1.5*footprint;
   bool detail=border > -1.5*unit || (eye.z>=0. && divider>0. && f.y < divider+1.5*unit);
-  int samples=bevel ? (settle ? 16 : 8) : (settle || detail ? 4 : 1);
+  int samples=bevel ? (settle ? 16 : 8) : (settle || detail || original ? 4 : 1);
   vec4 sum=vec4(0.);
   // Stratified sample lattice with unique x and y for every tap.
   for(int i=0;i<samples;i++){
@@ -608,7 +634,7 @@ export function uploadBadge(logo: PreparedLogo) {
   if (!studio || studio.gl.isContextLost()) studio = createStudio();
   if (!studio) return;
   const { gl, target, uniform } = studio;
-  const { width, height, unit, margin, radius } = logo;
+  const { width, height, unit, margin, radius, halo } = logo;
   const mount = pinMount(logo);
   const divider = logo.wires ? dividerRadius(unit) : 0;
   const { textures, bytes } = uploadTextures(gl, logo);
@@ -668,7 +694,11 @@ export function uploadBadge(logo: PreparedLogo) {
     gl.uniform1f(uniform('rim'), rim);
     gl.uniform1f(uniform('depth'), depth);
     gl.uniform1f(uniform('gloss'), clamp(s.gloss));
-    gl.uniform1f(uniform('divider'), s.seams ? divider : 0);
+    const original = s.variant === 'original';
+    gl.uniform1f(uniform('divider'), s.seams && !original ? divider : 0);
+    gl.uniform1f(uniform('overlap'), original && pad === 0 ? rimOverlap + halo : 0);
+    gl.uniform1f(uniform('halo'), halo);
+    gl.uniform1i(uniform('original'), Number(original));
     gl.uniform1i(uniform('settle'), Number(settle));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }

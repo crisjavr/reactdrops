@@ -22,6 +22,14 @@
   "dependencies": [],
   "controls": [
     {
+      "name": "variant",
+      "label": "Style",
+      "type": "select",
+      "options": ["enamel", "original"],
+      "defaultValue": "enamel",
+      "description": "Enamel glazes the logo and separates its colors with metal. Original leaves the logo untouched and adds only the metal rim."
+    },
+    {
       "name": "mode",
       "label": "Mode",
       "type": "select",

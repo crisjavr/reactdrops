@@ -5,4 +5,4 @@ export {
   type EnamelBadgeProps,
   type EnamelBadgeSettings,
 } from './enamel-badge';
-export type { BadgeBackground, BadgeFinish } from './enamel-material';
+export type { BadgeBackground, BadgeFinish, BadgeVariant } from './enamel-material';

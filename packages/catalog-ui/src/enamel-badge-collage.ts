@@ -61,18 +61,23 @@ export function animatePinBurst(
       pin.removeEventListener('pointerdown', takeOver);
       turn?.(0);
     }
-    // Motion carries the pin outwards. The renderer handles the turn so the
-    // gold edge, reverse and reflections follow the same camera as dragging.
+    // The browser carries the pin outwards from the very first frame. The renderer
+    // handles the turn so the gold edge, reverse and reflections follow the same
+    // camera as dragging.
     pin.addEventListener('pointerdown', takeOver);
     const timing = {
       delay: Math.max(0, 0.13 - distance * 0.22),
       duration: 1.68 + (i % 4) * 0.085,
       ease: [0.19, 0.78, 0.23, 1.08] as const,
     };
-    const flight = animate(
-      pin,
+    const flight = pin.animate(
       { transform: [`translate3d(${x}px, ${y}px, 0) scale(0)`, 'none'] },
-      timing,
+      {
+        delay: timing.delay * 1000,
+        duration: timing.duration * 1000,
+        easing: `cubic-bezier(${timing.ease})`,
+        fill: 'backwards',
+      },
     );
     const spin = animate(i % 2 ? -360 : 360, 0, {
       ...timing,
