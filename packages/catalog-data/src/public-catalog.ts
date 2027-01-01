@@ -38,8 +38,8 @@ export const soapBubble = soapBubbleJson as ComponentMetadata;
 export const depthField = depthFieldJson as ComponentMetadata;
 export const fluidRipples = fluidRipplesJson as ComponentMetadata;
 export const components = [
-  radialEcho,
   ballChainBadge,
+  radialEcho,
   enamelBadge,
   glassSlabLogo,
   fluidRipples,
