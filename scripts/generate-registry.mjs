@@ -11,6 +11,7 @@ import { packageFanGallery } from './package-fan-gallery.mjs';
 import { packageShapePhysics } from './package-shape-physics.mjs';
 import { packageTopographicFlow } from './package-topographic-flow.mjs';
 import { packageRadialEcho } from './package-radial-echo.mjs';
+import { packageBallChainBadge } from './package-ball-chain-badge.mjs';
 import { packageEnamelBadge } from './package-enamel-badge.mjs';
 import { packageGlassSlabLogo } from './package-glass-slab-logo.mjs';
 import { packageLiquidGlassLogo } from './package-liquid-glass-logo.mjs';
@@ -83,6 +84,13 @@ const releases = {
     prefix: 'fractalGlass',
     package: () => packageFractalGlass(root),
     element: '<FractalGlass src="/your-image.jpg" alt="Your image" height={480} />',
+  },
+  'ball-chain-badge': {
+    sourceSlug: 'ball-chain-badge',
+    symbol: 'BallChainBadge',
+    prefix: 'ballChainBadge',
+    package: () => packageBallChainBadge(root),
+    element: '<BallChainBadge logo="/logo.svg" alt="Company logo" />',
   },
   'enamel-badge': {
     sourceSlug: 'enamel-badge',

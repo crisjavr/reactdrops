@@ -21,6 +21,7 @@
     "./sources/fluid-ripples": "./src/generated/fluid-ripples-source.ts",
     "./home-carousel-items": "./src/home-carousel-items.ts",
     "./sources/glass-slab-logo": "./src/generated/glass-slab-logo-source.ts",
+    "./sources/ball-chain-badge": "./src/generated/ball-chain-badge-source.ts",
     "./sources/enamel-badge": "./src/generated/enamel-badge-source.ts",
     "./sources/radial-echo": "./src/generated/radial-echo-source.ts"
   },
@@ -29,6 +30,7 @@
   },
   "files": [
     "LICENSE",
+    "src/components/ball-chain-badge.json",
     "src/components/chromatic-button.json",
     "src/components/depth-field.json",
     "src/components/enamel-badge.json",
@@ -45,6 +47,7 @@
     "src/components/soap-bubble.json",
     "src/components/topographic-flow.json",
     "src/components/topographic-terrain.json",
+    "src/generated/ball-chain-badge-source.ts",
     "src/generated/chromatic-button-source.ts",
     "src/generated/depth-field-source.ts",
     "src/generated/enamel-badge-source.ts",

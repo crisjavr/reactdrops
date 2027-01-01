@@ -12,6 +12,8 @@ import shapePhysicsPreview from './assets/shape-physics-preview.webp';
 import topographicFlowPreview from './assets/topographic-flow-preview.webp';
 import chromaticButtonPreview from './assets/chromatic-button-preview.webp';
 import fluidRipplesPreview from './assets/fluid-ripples-preview.webp';
+import ballChainBadgePreviewDark from './assets/ball-chain-badge-preview-dark.webp';
+import ballChainBadgePreviewLight from './assets/ball-chain-badge-preview-light.webp';
 import enamelBadgePreviewDark from './assets/enamel-badge-preview-dark.webp';
 import glassSlabLogoPreviewDark from './assets/glass-slab-logo-preview-dark.webp';
 import enamelBadgePreviewLight from './assets/enamel-badge-preview-light.webp';
@@ -24,6 +26,7 @@ import soapBubblePreviewLight from './assets/soap-bubble/button-light.webp';
 
 // Cards with one preview per site theme; CSS shows the one matching the page.
 const themedPreviews: Record<string, { dark: string; light: string }> = {
+  'ball-chain-badge': { dark: ballChainBadgePreviewDark, light: ballChainBadgePreviewLight },
   'enamel-badge': { dark: enamelBadgePreviewDark, light: enamelBadgePreviewLight },
   'glass-slab-logo': { dark: glassSlabLogoPreviewDark, light: glassSlabLogoPreviewLight },
   'liquid-glass-logo': { dark: liquidGlassLogoPreviewDark, light: liquidGlassLogoPreviewLight },

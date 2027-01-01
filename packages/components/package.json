@@ -22,6 +22,7 @@
     "./depth-field": "./src/depth-field/index.ts",
     "./fluid-ripples": "./src/fluid-ripples/index.ts",
     "./glass-slab-logo": "./src/glass-slab-logo/index.ts",
+    "./ball-chain-badge": "./src/ball-chain-badge/index.ts",
     "./enamel-badge": "./src/enamel-badge/index.ts",
     "./radial-echo": "./src/radial-echo/index.ts"
   },
@@ -40,6 +41,12 @@
   },
   "files": [
     "LICENSE",
+    "src/ball-chain-badge/ball-chain-badge.tsx",
+    "src/ball-chain-badge/chain-physics.ts",
+    "src/ball-chain-badge/chain-plate.ts",
+    "src/ball-chain-badge/chain-shaders.ts",
+    "src/ball-chain-badge/chain-studio.ts",
+    "src/ball-chain-badge/index.ts",
     "src/chromatic-button/chromatic-button.css",
     "src/chromatic-button/chromatic-button.tsx",
     "src/chromatic-button/index.ts",

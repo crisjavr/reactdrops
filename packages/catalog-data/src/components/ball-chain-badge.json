@@ -1,0 +1,221 @@
+{
+  "slug": "ball-chain-badge",
+  "name": "Ball Chain Badge",
+  "family": {
+    "slug": "logo",
+    "name": "Logo"
+  },
+  "version": "0.1.0",
+  "description": "An enamel badge with a metal ring that grows out of any logo, hanging from a ball chain with real physics. Drop it, pull it, or hold the badge and let the chain fall.",
+  "access": "free",
+  "status": "published",
+  "visibility": "catalog",
+  "featured": false,
+  "drop": 38,
+  "publishedAt": "2027-01-01",
+  "styles": ["metallic", "skeuomorphic"],
+  "types": ["logo", "3d"],
+  "interactions": ["pointer", "drag", "touch"],
+  "technologies": ["webgl", "canvas"],
+  "scopes": ["component"],
+  "compatibility": ["react", "vite", "next-js", "typescript", "responsive", "reduced-motion"],
+  "dependencies": [],
+  "controls": [
+    {
+      "name": "variant",
+      "label": "Style",
+      "type": "select",
+      "options": ["enamel", "original"],
+      "defaultValue": "enamel",
+      "description": "Enamel glazes the logo and separates its colors with metal. Original leaves the logo untouched and adds only the metal rim."
+    },
+    {
+      "name": "hold",
+      "label": "Held by",
+      "type": "select",
+      "options": ["chain", "badge"],
+      "defaultValue": "chain",
+      "description": "Chain hangs the badge from above. Badge keeps it in place, and the loose chain falls through the ring."
+    },
+    {
+      "name": "background",
+      "label": "Image background",
+      "type": "select",
+      "options": ["auto", "keep", "remove"],
+      "defaultValue": "auto",
+      "description": "Auto removes a uniform matte connected to the top left when the corners match. Keep preserves opaque icons. Remove uses the top left color."
+    },
+    {
+      "name": "finish",
+      "label": "Badge metal",
+      "type": "select",
+      "options": ["silver", "gold", "copper", "gunmetal"],
+      "defaultValue": "gold",
+      "description": "Metal used for the rim, ring, sides and fine dividers."
+    },
+    {
+      "name": "chain",
+      "label": "Chain metal",
+      "type": "select",
+      "options": ["match", "silver", "gold", "copper", "gunmetal"],
+      "defaultValue": "match",
+      "description": "Metal of the beads and the clasp. Match repeats the badge metal."
+    },
+    {
+      "name": "beadSize",
+      "label": "Bead size",
+      "type": "number",
+      "defaultValue": 6.4,
+      "min": 3,
+      "max": 12,
+      "step": 0.2,
+      "description": "Bead diameter relative to the logo. The hole and its ring grow with it."
+    },
+    {
+      "name": "spread",
+      "label": "Opening",
+      "type": "number",
+      "defaultValue": 0,
+      "min": 0,
+      "max": 45,
+      "step": 1,
+      "description": "Angle between the two strands of a hanging chain. Zero keeps them side by side."
+    },
+    {
+      "name": "holeOffset",
+      "label": "Hole position",
+      "type": "number",
+      "defaultValue": 0,
+      "min": -40,
+      "max": 40,
+      "step": 1,
+      "description": "Slide the ring along the top edge. Zero is above the balance point, where the badge hangs straight."
+    },
+    {
+      "name": "gravity",
+      "label": "Gravity",
+      "type": "number",
+      "defaultValue": 1,
+      "min": 0.1,
+      "max": 2.5,
+      "step": 0.05,
+      "description": "Pull on the badge and the beads. Lower it for slow motion."
+    },
+    {
+      "name": "size",
+      "label": "Size",
+      "type": "number",
+      "defaultValue": 0.62,
+      "min": 0.25,
+      "max": 1,
+      "step": 0.01,
+      "description": "Badge size relative to the shortest side of the frame."
+    },
+    {
+      "name": "rim",
+      "label": "Rim width",
+      "type": "number",
+      "defaultValue": 1.8,
+      "min": 0.4,
+      "max": 4,
+      "step": 0.1,
+      "description": "Width of the polished border relative to the logo."
+    },
+    {
+      "name": "padding",
+      "label": "Backing width",
+      "type": "number",
+      "defaultValue": 0,
+      "min": 0,
+      "max": 14,
+      "step": 0.5,
+      "description": "Grow the silhouette to connect separate letters or shapes."
+    },
+    {
+      "name": "backing",
+      "label": "Backing color",
+      "type": "color",
+      "defaultValue": "#101012",
+      "description": "Enamel visible around the artwork when backing width is above zero."
+    },
+    {
+      "name": "seams",
+      "label": "Metal dividers",
+      "type": "boolean",
+      "defaultValue": true,
+      "description": "Separate contrasting colors with fine metal lines. Turn off for intricate artwork."
+    },
+    {
+      "name": "gloss",
+      "label": "Gloss",
+      "type": "number",
+      "defaultValue": 0.8,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "description": "Strength of the reflections across the enamel."
+    },
+    {
+      "name": "rotation",
+      "label": "Rotation",
+      "type": "number",
+      "defaultValue": 0,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "description": "Rotate a held badge in degrees. A hanging badge finds its own balance."
+    },
+    {
+      "name": "shadow",
+      "label": "Shadow",
+      "type": "boolean",
+      "defaultValue": true,
+      "description": "Cast a soft shadow of the badge and every bead on the wall behind."
+    },
+    {
+      "name": "depth",
+      "label": "Depth",
+      "type": "number",
+      "defaultValue": 6,
+      "min": 1,
+      "max": 12,
+      "step": 0.5,
+      "description": "Thickness of the extruded metal side."
+    },
+    {
+      "name": "yaw",
+      "label": "Turn",
+      "type": "number",
+      "defaultValue": -24,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "description": "Walk around the hanging badge, or turn the held one, in degrees. At 180° the metal back faces you."
+    },
+    {
+      "name": "tilt",
+      "label": "Tilt",
+      "type": "number",
+      "defaultValue": 0,
+      "min": -180,
+      "max": 180,
+      "step": 1,
+      "description": "Look from below or above. A hanging badge stops at 50°."
+    },
+    {
+      "name": "interactive",
+      "label": "Enable dragging",
+      "type": "boolean",
+      "defaultValue": true,
+      "description": "Pull the badge or any bead. Drag the empty space to look around. Disabled for reduced motion."
+    },
+    {
+      "name": "dragMode",
+      "label": "Drag action",
+      "type": "select",
+      "options": ["orbit", "spin"],
+      "defaultValue": "orbit",
+      "description": "How a held badge turns. 3D (orbit) turns and tilts. Spin rotates it like a dial. Hold Shift when starting a drag to spin."
+    }
+  ]
+}

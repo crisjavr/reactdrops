@@ -33,6 +33,10 @@ export { soapBubbleSourceFiles, soapBubbleUsage } from './generated/soap-bubble-
 export { depthFieldSourceFiles, depthFieldUsage } from './generated/depth-field-source';
 
 export { fluidRipplesSourceFiles, fluidRipplesUsage } from './generated/fluid-ripples-source';
+export {
+  ballChainBadgeSourceFiles,
+  ballChainBadgeUsage,
+} from './generated/ball-chain-badge-source';
 export { enamelBadgeSourceFiles, enamelBadgeUsage } from './generated/enamel-badge-source';
 export { glassSlabLogoSourceFiles, glassSlabLogoUsage } from './generated/glass-slab-logo-source';
 export { radialEchoSourceFiles, radialEchoUsage } from './generated/radial-echo-source';

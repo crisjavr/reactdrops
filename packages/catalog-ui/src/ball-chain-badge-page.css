@@ -1,0 +1,14 @@
+#ball-chain-badge {
+  --component-heading-ink: var(--theme-ink);
+}
+/* The stage, picker and segmented buttons come from enamel-badge-page.css. */
+.ball-chain-actions {
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+@container (min-width: 470px) {
+  #ball-chain-badge .component-preview-actions > .ball-chain-actions {
+    order: 0;
+  }
+}

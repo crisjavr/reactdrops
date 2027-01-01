@@ -2,6 +2,10 @@
 import { lazy } from 'react';
 export const publishedCatalogRoutes = [
   {
+    path: '/components/logo/ball-chain-badge',
+    Page: lazy(() => import('@reactdrops/catalog-ui/pages/ball-chain-badge')),
+  },
+  {
     path: '/components/button/chromatic-button',
     Page: lazy(() => import('@reactdrops/catalog-ui/pages/chromatic-button')),
   },

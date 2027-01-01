@@ -17,6 +17,7 @@ export * from './soap-bubble';
 export * from './depth-field';
 
 export * from './fluid-ripples';
+export * from './ball-chain-badge';
 export * from './enamel-badge';
 export * from './glass-slab-logo';
 export * from './radial-echo';
